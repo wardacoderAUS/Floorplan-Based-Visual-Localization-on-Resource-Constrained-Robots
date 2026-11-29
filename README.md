@@ -20,11 +20,17 @@ warda/
     E1_F3Loc_Gibson_Colab.ipynb   full run on Colab, with outputs
     f3loc-e1-logging.patch        our changes to F3Loc's test scripts (per-frame logs, dropped-frame check)
     compare_e1.py                 our numbers vs. the paper, with OK / CHECK / STOP verdicts
-    results/                      results table, per-frame CSVs, run details
+    results/                      results table and run details (per-frame CSVs on Drive)
   second-baseline/     second localization method: UnLoc (done; all 10 Table 1 numbers match the paper)
     E2_UnLoc_Gibson_Colab.ipynb   full run on Colab, with outputs
     unloc-e2-logging.patch        our changes to UnLoc's test script (per-walk logs, checks)
     compare_e2.py                 our numbers vs. the paper, with OK / CHECK / STOP verdicts
     results/                      results table and run details
-  shrinking/           smaller, quantized model for the microcontrollers (in progress)
+  shrinking/           shrinking the models for the four boards (in progress)
+    fit-check/                    do the models fit? memory, then speed (Pi 5 + Jetson; ESP32-P4 + GAP9)
+    floorplan-and-output/         what images are matched against, and what the output is
+    board-files/                  F3Loc test files for the boards (done in Colab)
+    board/                        board kit: memory and latency on the Pi 5 and Jetson
+    unloc-export/                 UnLoc exported to ONNX fp32/fp16/int8 (ready, not run yet)
+meetings/              action items from meetings with Dr. Hassan, with links to the answers
 ```

@@ -91,7 +91,7 @@ Table 3 RMSE also matches: 0.12 m (succeeded) and 0.51 m (all) for fusion; 0.18 
 | Check for a more recently maintained fork | Searched, none found; the actively maintained derivative is UnLoc (builds on F3Loc). Fork list still to be checked by hand |
 | Released checkpoints, no training | Done |
 | Released test split | Done, Gibson official split (agreed) |
-| Table next to the paper's + running log | Done (this file, [`../log.md`](../log.md)) |
+| Table next to the paper's + running log | Done (this file) |
 | Within noise | Met, all within 0.1 pt |
 | Usual causes ruled out (preprocessing, split, dropped frames) | Same code and released data; official split; frame-count assertion passed (4014/4014, 2007/2007, 37/37) |
 | Pinned environment | [`../../env/requirements-e1.lock`](../../env/requirements-e1.lock) records the exact versions of the run. Colab sets Python (3.13.16) |
