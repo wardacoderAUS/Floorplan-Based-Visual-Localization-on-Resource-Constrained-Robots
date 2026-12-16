@@ -22,7 +22,7 @@ static void read_random(void) { uint32_t x = 1, s = 0;
 
 /* a second and third thread for shared-cpu: each one is measured too (stage 5) */
 static volatile int competing;
-static void competitor(int id) { (void)id; while (competing) { pmu_begin(5); arithmetic(); pmu_end(5); } }
+static void competitor(int id) { (void)id; while (competing) { pmu_start("comp-work"); arithmetic(); pmu_stop("comp-work"); } }
 
 int demo_main(void) {
     if (pmu_init() != 0) return 1;
@@ -31,7 +31,7 @@ int demo_main(void) {
     words = bytes / 4;
     for (size_t i = 0; i < words; i++) buf[i] = (uint32_t)i;
 
-    const char *names[] = { "wait", "compute", "seq-mem", "rand-mem", "shared-cpu", "comp-work" };
+    const char *names[] = { "wait", "compute", "seq-mem", "rand-mem", "shared-cpu" };
     void (*stage[])(void) = { wait_2ms, arithmetic, read_in_order, read_random, shared_cpu };
     int ns = 5;
     for (int f = 0; f < 50; f++)                                  /* 50 frames of the stages */
@@ -39,11 +39,11 @@ int demo_main(void) {
             /* shared-cpu: the same arithmetic, while two competitor threads run on this core,
                so the scheduler switches between three (started outside the measurement) */
             if (s == 4) { competing = 1; if (pmu_spawn(2, "comp", competitor) == 0) { ns = 4; break; } }
-            pmu_begin(s); stage[s](); pmu_end(s);
+            pmu_start(names[s]); stage[s](); pmu_stop(names[s]);
             if (s == 4) { competing = 0; pmu_join(); }
         }
 
-    pmu_report(names, 6);
+    pmu_report();
     printf("\nexpected:  wait=WAIT  compute=COMPUTE  seq-mem=MEMORY  rand-mem=MEMORY%s\n",
            ns == 5 ? "  shared-cpu=WAIT (main, comp1, comp2 about 1/3 each)" : "");
     return 0;

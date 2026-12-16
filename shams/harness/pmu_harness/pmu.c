@@ -36,11 +36,16 @@ enum { CYC, INS, M1, M2, M3, STL, LD, ST, IOP, FOP, VOP, BR, BMP, NC };
 static const char *cname[NC] = { "cycles", "instructions", "L1-misses", "L2-misses", "L3-misses",
     "memory-stall-cycles", "loads", "stores", "int-ops", "fp-ops", "simd-ops", "branches", "mispredicts" };
 #define NLV  3                                 /* miss levels M1..M3                   */
-#define MAXS 16                                /* stages per thread                    */
-#define MAXT 8                                 /* threads that mark stages             */
+#define MAXS 32                                /* named sections (checkpoints) per thread */
+#define MAXT 16                                /* threads that use checkpoints         */
 #define MAXU 24                                /* threads/tasks seen on the core       */
 static int have[NC];
 static int have_cpu_clock;                     /* can we tell running from waiting?    */
+/* Scope of the counters. Per-thread counters are MEASURED for each thread. Counters that
+ * belong to the whole core (every task on it) or to a cache shared by several cores cannot
+ * be split between threads by the hardware: values derived from them are ESTIMATES.     */
+static int counters_per_core;                  /* 1: counters count everything on the core   */
+static int cache_cpus[NLV];                    /* cores sharing cache level 1..3 (0: unknown) */
 typedef struct { const char *name; int caps; size_t max; } region_t;
 
 /* one photo of an instant, and the difference of two photos */
@@ -51,6 +56,7 @@ typedef struct { int n, cpu; char name[MAXU][16]; uint64_t key[MAXU], ns[MAXU], 
 /* everything kept for one thread of the measured program */
 typedef struct {
     char name[16]; int active, watch;          /* watch: also record who used the core */
+    char sname[MAXS][32]; int nsec, cur;       /* section names; cur = open checkpoint (-1: none) */
     int fd[NC]; uint32_t cpu_last; uint64_t cpu_total;
     snap_t start[MAXS]; delta_t tot[MAXS]; long runs[MAXS];
     core_t cstart; char uname[MAXS][MAXU][16]; double uns[MAXS][MAXU], uwall[MAXS], uidle[MAXS]; int un[MAXS];
@@ -142,6 +148,8 @@ static void set_thread_name(const char *name) { (void)name; }   /* FreeRTOS name
 static void counters_open(thr_t *t) {
     (void)t;
     have[CYC] = 1;                                          /* every ESP32 counts cycles */
+    counters_per_core = 1;                                  /* cycle, instret, cache counters: whole core */
+    cache_cpus[0] = 1; cache_cpus[1] = 2;                   /* L1 per core; L2 (PSRAM/flash) cache shared */
 #ifdef PMU_ESP_TASK_CLOCK
     have_cpu_clock = 1;
 #endif
@@ -194,6 +202,7 @@ static void counters_open(thr_t *t) {                       /* real chip: cycles
     pi_perf_conf((1 << PI_PERF_CYCLES) | (1 << PI_PERF_INSTR));
     pi_perf_reset(); pi_perf_start();
     have[CYC] = have[INS] = 1;
+    counters_per_core = 1;                                  /* one thread only, so nothing to split */
 }
 static void thread_open(thr_t *t)  { (void)t; }
 static void thread_close(thr_t *t) { (void)t; }
@@ -302,7 +311,37 @@ static int arm_has(const char *name) {
     ok = glob(pat, 0, NULL, &g) == 0; globfree(&g);
     return ok;
 }
+/* which cores share each cache level: /sys/devices/system/cpu/cpu0/cache/indexN/ */
+static int count_cpus(const char *list) {                   /* "0-3,6" -> 5 */
+    int n = 0; const char *p = list;
+    while (*p) {
+        int a = (int)strtol(p, (char **)&p, 10), b = a;
+        if (*p == '-') b = (int)strtol(p + 1, (char **)&p, 10);
+        n += b - a + 1;
+        while (*p == ',' || *p == '\n' || *p == ' ') p++;
+        if (*p && (*p < '0' || *p > '9')) break;
+    }
+    return n;
+}
+static void cache_topology(void) {
+    char p[128], buf[256];
+    for (int i = 0; i < 8; i++) {
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/level", i);
+        int level = (int)read_u64(p);
+        if (level < 1 || level > NLV) continue;
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/type", i);
+        FILE *f = fopen(p, "r"); if (!f) continue;
+        if (!fgets(buf, sizeof buf, f)) buf[0] = 0;
+        fclose(f);
+        if (!strncmp(buf, "Instruction", 11)) continue;    /* data or unified caches only */
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/shared_cpu_list", i);
+        if (!(f = fopen(p, "r"))) continue;
+        if (fgets(buf, sizeof buf, f)) cache_cpus[level - 1] = count_cpus(buf);
+        fclose(f);
+    }
+}
 static void counters_open(thr_t *t) {
+    cache_topology();
     struct { int k; uint32_t type; uint64_t cfg; const char *arm; } tries[] = {
 #if defined(__aarch64__)   /* Jetson Orin Nano (Cortex-A78AE), Raspberry Pi 5 (Cortex-A76) */
         { CYC, PERF_TYPE_HARDWARE, PERF_COUNT_HW_CPU_CYCLES,   NULL },
@@ -368,16 +407,32 @@ static delta_t sub(const snap_t *a, const snap_t *b) {
 
 /* ---- threads: each thread that marks stages gets its own slot ---- */
 static volatile int slot_lock;
+static int inited, reported, off;
+int pmu_init(void);
 void pmu_thread(const char *name) {
+    if (off) { if (name) { char n[16]; snprintf(n, 16, "%s", name); set_thread_name(n); } return; }   /* still name it */
+    if (!inited) {                                                /* first harness call of the program: */
+        pmu_init();                                               /* this thread becomes the first slot */
+        if (name) { snprintf(me->name, 16, "%s", name); set_thread_name(me->name); }
+        return;
+    }
+    if (me) {                                                     /* already measured: just rename it */
+        if (name) { snprintf(me->name, 16, "%s", name); set_thread_name(me->name); }
+        return;
+    }
     while (__atomic_test_and_set(&slot_lock, __ATOMIC_ACQUIRE)) { }
     thr_t *t = NULL;
     for (int i = 0; i < nthreads && !t; i++)                      /* same name again: keep its totals */
         if (!threads[i].active && name && !strcmp(threads[i].name, name)) t = &threads[i];
-    if (!t && nthreads < MAXT) { t = &threads[nthreads++]; snprintf(t->name, 16, "%s", name ? name : "thread"); }
+    if (!t && nthreads < MAXT) {
+        t = &threads[nthreads]; t->cur = -1;
+        if (name) snprintf(t->name, 16, "%s", name); else snprintf(t->name, 16, "thread%u", (unsigned)nthreads % 100u);
+        nthreads++;
+    }
     if (t) t->active = 1;
     __atomic_clear(&slot_lock, __ATOMIC_RELEASE);
     if (!t) return;                                               /* too many threads: not measured */
-    set_thread_name(t->name);
+    if (name) set_thread_name(t->name);                           /* unnamed: keep the program's own name */
     thread_open(t);
     me = t;
 }
@@ -452,9 +507,21 @@ static void fit_costs(void) {
 static const char *pt_reg[MAXP]; static size_t pt_size[MAXP]; static double pt_ns[MAXP];
 static int big_reg = -1; static size_t big_size;
 
+static void report_at_exit(void) { if (!reported) pmu_report(); }
 int pmu_init(void) {
+    if (inited) return 0;
+    inited = 1;
+#if defined(__linux__)
+    if (getenv("PMU_OFF")) { off = 1; return 0; }                 /* PMU_OFF=1: every pmu_ call does nothing */
+#endif
     me = &threads[0]; nthreads = 1;                               /* the calling thread: "main" */
-    snprintf(me->name, 16, "main"); me->active = 1; me->watch = 1;
+    snprintf(me->name, 16, "main"); me->active = 1; me->watch = 1; me->cur = -1;
+#if defined(__linux__)
+    { const char *w = getenv("PMU_WHO"); if (w && *w == '0') me->watch = 0; }   /* PMU_WHO=0: skip "who used the core" (less overhead) */
+#endif
+#if defined(__linux__)
+    atexit(report_at_exit);                                       /* report printed when the program ends */
+#endif
     counters_open(me);
     snap_t a, b; delta_t d;
     busy_loop(PMU_STEPS * 10);                                    /* let the clock speed settle */
@@ -502,6 +569,10 @@ int pmu_init(void) {
     printf("prices:   peak %.2f instructions/%s", peak_ipc, unit);
     for (int k = M1; k <= M3; k++) if (have[k]) printf(" | L%d miss +%.1f %ss", k - M1 + 1, cost[k], unit);
     if (fp_wait > 0) printf(" | dependent FP op +%.1f %ss", fp_wait, unit);
+    printf("\nscope:    counters %s", counters_per_core ? "count the WHOLE CORE (all tasks on it): per-task values are estimates"
+                                                       : "count each thread separately: measured per thread");
+    for (int k = 0; k < NLV; k++) if (cache_cpus[k] > 1) printf(" | L%d cache shared by %d cores", k + 1, cache_cpus[k]);
+    else if (cache_cpus[k] == 1) printf(" | L%d private", k + 1);
     printf("\nmemory:  ");
     for (int s = 0, t = -1; s < np; s++) {
         if (s == 0 || pt_reg[s] != pt_reg[s - 1] || pt_ns[s] > 1.5 * pt_ns[s - 1]) printf(" | T%d", ++t);
@@ -519,15 +590,12 @@ void *pmu_big_buffer(size_t *bytes) {
 /* ---- 3. MEASURE ----
  * begin: (who used the core) then counter photo; end: counter photo then (who used the
  * core), so reading the thread list is never inside the measured stage.               */
-void pmu_begin(int s) {
-    if (!me) pmu_thread(NULL);                                    /* unregistered thread */
-    if (!me) return;
-    if (me->watch) core_read(&me->cstart);
-    take(me, &me->start[s]);
+static void sec_begin(thr_t *t, int s) {
+    if (t->watch) core_read(&t->cstart);
+    take(t, &t->start[s]);
 }
-void pmu_end(int s) {
-    if (!me) return;
-    thr_t *t = me; snap_t e; take(t, &e); delta_t d = sub(&t->start[s], &e);
+static void sec_end(thr_t *t, int s) {
+    snap_t e; take(t, &e); delta_t d = sub(&t->start[s], &e);
     for (int k = 0; k < NC; k++) t->tot[s].c[k] += d.c[k];
     t->tot[s].cpu += d.cpu; t->tot[s].wall += d.wall; t->tot[s].run += d.run; t->runs[s]++;
     if (!t->watch) return;
@@ -535,7 +603,7 @@ void pmu_end(int s) {
     t->uwall[s] += (double)(c.wall - a->wall);
     if (c.idle >= 0 && a->idle >= 0 && c.cpu == a->cpu) t->uidle[s] += (double)(c.idle - a->idle);
     else t->uidle[s] = -1e30;                                     /* idle time not known */
-    for (int i = 0; i < c.n; i++) {                               /* each thread's running time in the stage */
+    for (int i = 0; i < c.n; i++) {                               /* each thread's running time in the section */
         uint64_t was = 0;
         for (int j = 0; j < a->n; j++) if (a->key[j] == c.key[i]) was = a->ns[j];
         double ran = (WRAP32 ? (double)(uint32_t)(c.ns[i] - was) : (double)(c.ns[i] - was)) * CORE_UNIT_NS;
@@ -544,6 +612,38 @@ void pmu_end(int s) {
         if (u == t->un[s]) { if (u == MAXU) continue; snprintf(t->uname[s][u], 16, "%s", c.name[i]); t->un[s]++; }
         t->uns[s][u] += ran;
     }
+}
+/* the calling thread's slot, registering the thread (and running the sweep) if needed */
+static thr_t *self_slot(void) {
+    if (!inited) pmu_init();
+    if (off) return NULL;
+    if (!me) pmu_thread(NULL);
+    return me;
+}
+static int section(thr_t *t, const char *name) {               /* find or add a named section */
+    for (int i = 0; i < t->nsec; i++) if (!strcmp(t->sname[i], name)) return i;
+    if (t->nsec == MAXS) return -1;
+    snprintf(t->sname[t->nsec], 32, "%s", name);
+    return t->nsec++;
+}
+/* CHECKPOINTS: measure any part of any program, as often as it runs.
+ *   pmu_start("load"); ...; pmu_stop("load");      a named section; may nest or repeat
+ *   pmu_checkpoint("init"); ... pmu_checkpoint("compute"); ... pmu_checkpoint(NULL);
+ *                                                   each checkpoint ends the previous section
+ * Every run of a section is added to its totals; the report shows the average per run.  */
+void pmu_start(const char *name) {
+    thr_t *t = self_slot(); if (!t) return;
+    int s = section(t, name); if (s >= 0) sec_begin(t, s);
+}
+void pmu_stop(const char *name) {
+    thr_t *t = me; if (!t) return;
+    for (int s = 0; s < t->nsec; s++) if (!strcmp(t->sname[s], name)) { sec_end(t, s); return; }
+}
+void pmu_checkpoint(const char *name) {
+    thr_t *t = self_slot(); if (!t) return;
+    if (t->cur >= 0) sec_end(t, t->cur);
+    t->cur = name ? section(t, name) : -1;
+    if (t->cur >= 0) sec_begin(t, t->cur);
 }
 
 /* ---- 4. EXPLAIN ----
@@ -580,7 +680,7 @@ static expl_t explain(const double c[NC], double run) {            /* run = cycl
 }
 
 /* one row to explain: counts, running time, time waiting to run (-1 = unknown), lifetime */
-typedef struct { char name[16]; double c[NC], run, delay, wall; long ivcs, vcs; } row_t;
+typedef struct { char name[32]; double c[NC], run, delay, wall, runs; long ivcs, vcs; } row_t;
 enum { C_COMPUTE, C_MEMORY, C_STALLED, C_KERNEL, C_WAITING, NCAT };
 static const char *catname[NCAT] = { "COMPUTE", "MEMORY", "STALLED", "KERNEL", "WAITING" };
 typedef struct { double cat[NCAT], issue, arith, lv[NLV], preempt, blocked; expl_t e; int counted; } split_t;
@@ -628,12 +728,12 @@ static void pct(double v, int ok) { if (ok && v >= 0) printf(" %6.1f%%", 100 * v
 static void print_tables(const char *what, row_t *rows, int n, int total_row) {
     char lab[48];
     printf("\n-- what the code did (- = not counted on this board) --\n");
-    printf("%-12s %9s %5s | %7s %7s %7s %7s %7s %7s | %7s | %7s %7s %7s\n", what, "Minstr", "IPC",
+    printf("%-14s %9s %5s | %7s %7s %7s %7s %7s %7s | %7s | %7s %7s %7s\n", what, "Minstr", "IPC",
            "loads", "stores", "int", "fp", "simd", "branch", "mispred", "L1/kI", "L2/kI", "L3/kI");
     for (int i = 0; i < n; i++) {
         row_t *t = &rows[i]; double I = t->c[INS] > 0 ? t->c[INS] : 1;
         if (total_row && i == n - 1) printf("----\n");
-        printf("%-12s %9.2f %5.2f |", t->name, t->c[INS] / 1e6, have[CYC] && t->c[CYC] > 0 ? t->c[INS] / t->c[CYC] : 0);
+        printf("%-14s %9.2f %5.2f |", t->name, t->c[INS] / 1e6, have[CYC] && t->c[CYC] > 0 ? t->c[INS] / t->c[CYC] : 0);
         for (int k = LD; k <= BR; k++) pct(t->c[k] / I, have[k] && have[INS]);
         printf(" |"); pct(t->c[BR] > 0 ? t->c[BMP] / t->c[BR] : 0, have[BMP] && have[BR]);
         printf(" |");
@@ -643,23 +743,25 @@ static void print_tables(const char *what, row_t *rows, int n, int total_row) {
     printf("(ops and branches: %% of instructions; mispred: %% of branches; misses per 1000 instructions)\n");
 
     printf("\n-- where the time went: CATEGORIES (same on every board; share of wall time) --\n");
-    printf("%-12s %10s | %8s %8s %8s %8s %8s | %s\n", what, "time ms", "COMPUTE", "MEMORY",
+    printf("%-14s %10s | %8s %8s %8s %8s %8s | %s\n", what, "time ms", "COMPUTE", "MEMORY",
            have[CYC] && have[INS] ? "STALLED" : "RUNNING", "KERNEL", "WAITING", "label");
     for (int i = 0; i < n; i++) {
         split_t r = split_time(&rows[i]); label_of(&r, lab, sizeof lab);
         if (total_row && i == n - 1) printf("----\n");
-        printf("%-12s %10.2f |", rows[i].name, rows[i].wall / 1e6);
+        printf("%-14s %10.2f |", rows[i].name, rows[i].wall / 1e6);
         for (int c = 0; c < NCAT; c++) printf(" %7.1f%%", 100 * r.cat[c]);
         printf(" | %s\n", lab);
     }
 
     printf("\n-- sub-categories (the detail this board can give) --\n");
-    printf("%-12s | %7s %7s | %7s %7s %7s | %7s %7s | %9s %7s\n", what, "issue", "arith", "L1miss", "L2miss", "L3miss",
+    char lh[NLV][12];                                         /* "*" marks a cache shared by several cores */
+    for (int k = 0; k < NLV; k++) snprintf(lh[k], sizeof lh[k], "L%dmiss%s", k + 1, cache_cpus[k] > 1 ? "*" : "");
+    printf("%-14s | %7s %7s | %7s %7s %7s | %7s %7s | %9s %7s\n", what, "issue", "arith", lh[0], lh[1], lh[2],
            "preempt", "blocked", "explained", "overlap");
     for (int i = 0; i < n; i++) {
         split_t r = split_time(&rows[i]);
         if (total_row && i == n - 1) printf("----\n");
-        printf("%-12s |", rows[i].name);
+        printf("%-14s |", rows[i].name);
         pct(r.issue, r.counted); pct(r.arith, r.counted && have[FOP]); printf(" |");
         for (int k = 0; k < NLV; k++) pct(r.lv[k], r.counted && have[M1 + k]);
         printf(" |"); pct(r.preempt, 1); pct(r.blocked, 1);
@@ -667,16 +769,22 @@ static void print_tables(const char *what, row_t *rows, int n, int total_row) {
         if (r.e.overlap > 0) printf(" %6.1fx\n", r.e.overlap); else printf(" %7s\n", "-");
     }
     printf("(explained: share of running cycles the counted work accounts for; overlap: misses in flight)\n");
+    if (cache_cpus[0] > 1 || cache_cpus[1] > 1 || cache_cpus[2] > 1)
+        printf("(* shared cache: each thread's own misses are counted, but the extra misses it suffers because\n"
+               "   other threads share the cache cannot be separated: that part is an estimate)\n");
+    if (counters_per_core)
+        printf("(this board's counters count the whole core: when other tasks ran during a row, its counts\n"
+               "   include their work, and the split of its time is an estimate)\n");
 
     printf("\n-- delays (ms): memory total = every miss's full latency; exposed = the core stopped;\n"
            "   hidden = covered by other work (pipelining, misses in parallel) --\n");
-    printf("%-12s | %10s %10s %10s %8s | %10s %10s | %9s %9s\n", what, "mem total", "exposed", "hidden", "hidden%",
+    printf("%-14s | %10s %10s %10s %8s | %10s %10s | %9s %9s\n", what, "mem total", "exposed", "hidden", "hidden%",
            "preempted", "blocked", "forced-sw", "volunt-sw");
     for (int i = 0; i < n; i++) {
         row_t *t = &rows[i]; split_t r = split_time(t);
         double tau = ns_per_cycle / 1e6, hid = r.e.model > r.e.mem ? r.e.model - r.e.mem : 0;
         if (total_row && i == n - 1) printf("----\n");
-        printf("%-12s | %10.3f %10.3f %10.3f %7.0f%% |", t->name, r.e.model * tau, r.e.mem * tau, hid * tau,
+        printf("%-14s | %10.3f %10.3f %10.3f %7.0f%% |", t->name, r.e.model * tau, r.e.mem * tau, hid * tau,
                r.e.model > 0 ? 100 * hid / r.e.model : 0);
         if (r.preempt >= 0) printf(" %10.3f %10.3f |", r.preempt * t->wall / 1e6, r.blocked * t->wall / 1e6);
         else printf(" %10s %10s |", "-", "-");
@@ -684,26 +792,51 @@ static void print_tables(const char *what, row_t *rows, int n, int total_row) {
     }
 }
 
-/* stage report: one table set per measured thread, values per run */
-static void report_thread(thr_t *t, const char *names[], int n) {
-    row_t rows[MAXS]; int m = 0;
-    for (int s = 0; s < n; s++) {
+/* CSV: one line per row, for spreadsheets and the repository's results */
+static void csv_header(FILE *f) {
+    fprintf(f, "thread,section,runs,time_ms,compute_pct,memory_pct,stalled_pct,kernel_pct,waiting_pct,"
+               "issue_pct,arith_pct,l1_pct,l2_pct,l3_pct,preempted_pct,blocked_pct,explained_pct,overlap,"
+               "mem_total_ms,mem_exposed_ms,mem_hidden_ms,label");
+    for (int k = 0; k < NC; k++) fprintf(f, ",%s", cname[k]);
+    fprintf(f, "\n");
+}
+static void csv_row(FILE *f, const char *thread, const row_t *w) {
+    split_t r = split_time(w); char lab[48]; label_of(&r, lab, sizeof lab);
+    double tau = ns_per_cycle / 1e6, hid = r.e.model > r.e.mem ? r.e.model - r.e.mem : 0;
+    fprintf(f, "%s,%s,%.0f,%.4f", thread, w->name, w->runs, w->wall / 1e6);
+    for (int c = 0; c < NCAT; c++) fprintf(f, ",%.2f", 100 * r.cat[c]);
+    fprintf(f, ",%.2f,%.2f", 100 * r.issue, 100 * r.arith);
+    for (int k = 0; k < NLV; k++) fprintf(f, ",%.2f", 100 * r.lv[k]);
+    if (r.preempt >= 0) fprintf(f, ",%.2f,%.2f", 100 * r.preempt, 100 * r.blocked); else fprintf(f, ",,");
+    fprintf(f, ",%.2f,%.2f,%.4f,%.4f,%.4f,%s", 100 * r.e.explained, r.e.overlap, r.e.model * tau, r.e.mem * tau, hid * tau, lab);
+    for (int k = 0; k < NC; k++) if (have[k]) fprintf(f, ",%.0f", w->c[k]); else fprintf(f, ",");
+    fprintf(f, "\n");
+}
+static int thread_rows(thr_t *t, row_t *rows) {                 /* one row per section, per run */
+    int m = 0;
+    for (int s = 0; s < t->nsec; s++) {
         if (!t->runs[s]) continue;
         row_t *r = &rows[m++]; delta_t *d = &t->tot[s]; double k = 1.0 / t->runs[s];
-        snprintf(r->name, 16, "%s", names[s]);
+        snprintf(r->name, 32, "%s", t->sname[s]);
         for (int j = 0; j < NC; j++) r->c[j] = d->c[j] * k;
-        r->run = (have_cpu_clock ? d->cpu : d->wall) * k; r->wall = d->wall * k;
-        r->delay = -1; r->ivcs = r->vcs = -1;                    /* not split per stage */
+        r->run = (have_cpu_clock ? d->cpu : d->wall) * k; r->wall = d->wall * k; r->runs = t->runs[s];
+        r->delay = -1; r->ivcs = r->vcs = -1;                    /* not split per section */
     }
-    printf("\n=== thread: %s (per run of each stage) ===", t->name);
-    print_tables("stage", rows, m, 0);
+    return m;
+}
+static void report_thread(thr_t *t) {
+    row_t rows[MAXS]; int m = thread_rows(t, rows);
+    printf("\n=== thread: %s (average per run of each section) ===\n", t->name);
+    printf("%-14s %6s\n", "section", "runs");
+    for (int i = 0; i < m; i++) printf("%-14s %6.0f\n", rows[i].name, rows[i].runs);
+    print_tables("section", rows, m, 0);
     if (!t->watch) return;
-    /* who used the core during each stage, as a share of the stage's wall time */
-    printf("\n-- who used the core during each stage (share of wall time; others = other programs and the OS) --\n");
-    for (int s = 0; s < n; s++) {
+    /* who used the core during each section, as a share of the section's wall time */
+    printf("\n-- who used the core during each section (share of wall time; others = other programs and the OS) --\n");
+    for (int s = 0; s < t->nsec; s++) {
         if (!t->runs[s] || t->uwall[s] <= 0) continue;
         double w = t->uwall[s], ours = 0;
-        printf("%-12s |", names[s]);
+        printf("%-14s |", t->sname[s]);
         for (int u = 0; u < t->un[s]; u++) {
             if (strcmp(t->uname[s][u], "idle")) ours += t->uns[s][u];
             if (t->uns[s][u] >= 0.005 * w) printf(" %s %.0f%% |", t->uname[s][u], 100 * t->uns[s][u] / w);
@@ -715,11 +848,29 @@ static void report_thread(thr_t *t, const char *names[], int n) {
         printf("\n");
     }
 }
-void pmu_report(const char *names[], int n) {
+int pmu_save_csv(const char *path) {
+    FILE *f = fopen(path, "w"); if (!f) return -1;
+    csv_header(f);
     for (int i = 0; i < nthreads; i++) {
-        int any = 0; for (int s = 0; s < n; s++) any |= threads[i].runs[s] > 0;
-        if (any) report_thread(&threads[i], names, n);
+        row_t rows[MAXS]; int m = thread_rows(&threads[i], rows);
+        for (int j = 0; j < m; j++) csv_row(f, threads[i].name, &rows[j]);
     }
+    fclose(f);
+    return 0;
+}
+void pmu_report(void) {
+    reported = 1;
+    if (off) return;
+    int shown = 0;
+    for (int i = 0; i < nthreads; i++) {
+        thr_t *t = &threads[i];
+        if (t->active && t->cur >= 0 && t == me) { sec_end(t, t->cur); t->cur = -1; }   /* close an open checkpoint */
+        int any = 0; for (int s = 0; s < t->nsec; s++) any |= t->runs[s] > 0;
+        if (any) { report_thread(t); shown = 1; }
+    }
+    const char *csv = getenv("PMU_CSV");                          /* PMU_CSV=file.csv: also save a CSV */
+    if (shown && csv && pmu_save_csv(csv) == 0) printf("\nsaved %s\n", csv);
+    fflush(stdout);
 }
 
 /* ============== RUN MODE (Linux): profile ANY program, every thread, unchanged ==============
@@ -767,17 +918,23 @@ static void trk_end(pid_t pid, pid_t tid) {        /* thread about to exit: read
     t->done = 1;
 }
 static void report_run(void) {
-    static row_t rows[MAXR + 1]; int n = 0; row_t all; memset(&all, 0, sizeof all);
-    snprintf(all.name, 16, "ALL");
+    static row_t rows[MAXR + 1]; static pid_t tids[MAXR]; int n = 0; row_t all; memset(&all, 0, sizeof all);
+    snprintf(all.name, 32, "ALL");
     for (int i = 0; i < ntrk; i++) {
         if (!trk[i].done) continue;
-        row_t *r = &trk[i].r; rows[n++] = *r;                      /* one row per thread */
+        row_t *r = &trk[i].r; tids[n] = trk[i].tid; rows[n++] = *r;   /* one row per thread */
         for (int k = 0; k < NC; k++) all.c[k] += r->c[k];          /* and the whole program */
         all.run += r->run; all.wall += r->wall; all.ivcs += r->ivcs; all.vcs += r->vcs;
         all.delay = (all.delay < 0 || r->delay < 0) ? -1 : all.delay + r->delay;
     }
+    static char dup[MAXR];                                         /* same name twice: add the thread id */
+    for (int i = 0; i < n; i++) { dup[i] = 0; for (int j = 0; j < n; j++) if (j != i && !strcmp(rows[j].name, rows[i].name)) dup[i] = 1; }
+    for (int i = 0; i < n; i++) if (dup[i]) { char b[32]; snprintf(b, sizeof b, "%.20s:%d", rows[i].name, (int)tids[i]); memcpy(rows[i].name, b, 32); }
     rows[n++] = all;
     print_tables("thread", rows, n, 1);
+    const char *csv = getenv("PMU_CSV");
+    FILE *f = csv ? fopen(csv, "w") : NULL;
+    if (f) { csv_header(f); for (int i = 0; i < n; i++) { row_t w = rows[i]; w.runs = 1; snprintf(w.name, 32, "whole-program"); csv_row(f, rows[i].name, &w); } fclose(f); printf("saved %s\n", csv); }
     printf("(ALL = the threads added up: a program can use several cores at once, so its time can\n"
            " exceed the run time; - = not counted, or the kernel does not split waiting)\n");
 }
@@ -824,7 +981,6 @@ int pmu_run(char *argv[]) { (void)argv; printf("pmu_run: only on Linux; use pmu_
 /* profile a function (all boards; the way to run "any code" on a microcontroller):
  * the whole call is one stage, and the report lists every task that used the core */
 void pmu_profile(const char *name, void (*fn)(void)) {
-    const char *names[1] = { name };
-    pmu_begin(0); fn(); pmu_end(0);
-    pmu_report(names, 1);
+    pmu_start(name); fn(); pmu_stop(name);
+    pmu_report();
 }

@@ -11,10 +11,11 @@ env/                   pinned software versions
 shams/
   harness/             counter-based performance attribution harness (done; first experiment done)
     literature-review/   review of existing timing tools and the gap they leave
-    pmu_harness/         code: profiles any program on all four boards, with walkthrough
+    pmu_harness/         code: profiles any program, or any part of it (checkpoints), on all four boards, with walkthrough
     report/              report (PDF and LaTeX source)
     experiments/         results of every run, with analysis
     reproducibility/     scripts and procedure to repeat every experiment
+    orbslam3/            ORB-SLAM3 with harness checkpoints: patch, build and run scripts
 warda/
   baseline/            F3Loc reproduction (done; all 26 paper numbers within 0.1 pt)
     E1_F3Loc_Gibson_Colab.ipynb   full run on Colab, with outputs

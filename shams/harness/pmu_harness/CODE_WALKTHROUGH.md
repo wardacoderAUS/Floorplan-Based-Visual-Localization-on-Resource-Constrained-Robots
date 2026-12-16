@@ -9,12 +9,15 @@ goal and the equations.
 
 | Function | Purpose |
 |---|---|
-| `pmu_init()` | Run once. Finds the board's counters and runs the hardware sweep. The calling thread is registered as `main`. |
+| `pmu_init()` | Run once (later calls do nothing). Finds the board's counters and runs the hardware sweep. The calling thread is registered as `main`. On Linux it also arranges for the report to print at exit. |
+| `pmu_start(name)` / `pmu_stop(name)` | **Checkpoints**: start / end a named section of the calling thread. Any number of sections (up to 32 per thread), anywhere, any number of times, nested or not. |
+| `pmu_checkpoint(name)` | End the thread's previous checkpoint section (if any) and start `name`; `NULL` only ends it. |
+| `PMU_SCOPE(name)` (C++) | An object that calls `pmu_start` when created and `pmu_stop` when its scope ends: one line measures a whole function. |
+| `pmu_report()` | Print the tables for every thread's sections (done automatically at exit on Linux). |
+| `pmu_save_csv(path)` | One CSV line per thread and section (`PMU_CSV=path` does it at report time). |
 | `pmu_run(argv)` | Linux: run a program unchanged and profile every thread it creates (used by `pmurun`). |
 | `pmu_profile(name, fn)` | Any board: profile one call of `fn` (the way to profile any code on a microcontroller). |
-| `pmu_begin(s)` / `pmu_end(s)` | Optional stage markers (0–15) inside a program. |
-| `pmu_report(names, n)` | Print the tables for the stage markers. |
-| `pmu_thread(name)`, `pmu_thread_done()` | Register / unregister a thread for stage markers (optional: `pmu_begin` registers unnamed threads). |
+| `pmu_thread(name)`, `pmu_thread_done()` | Name / register a thread, or stop measuring it (optional: the first checkpoint of a thread registers it as `threadN`). |
 | `pmu_spawn(n, name, fn)`, `pmu_join()` | Test helper: start `n` threads/tasks on the current core, named `name1..nameN`; wait for them. |
 | `pmu_sleep_us()`, `pmu_big_buffer()` | Test helpers: portable sleep; a buffer in the slowest memory. |
 
@@ -36,7 +39,8 @@ Two parts:
 | `have_cpu_clock` | Whether the board can tell running from waiting. |
 | `snap_t`, `delta_t` | A photo of all counters and clocks; the difference of two photos. |
 | `core_t` | A photo of who used the core: each thread/task's running time so far, and the core's idle time. |
-| `thr_t`, `threads[]`, `me` | Everything kept for one thread using stage markers; `me` is the calling thread's slot (thread-local). |
+| `thr_t`, `threads[]`, `me` | Everything kept for one thread using checkpoints: section names (`sname`), the open `pmu_checkpoint` section (`cur`), a start photo and totals per section; `me` is the calling thread's slot (thread-local). |
+| `counters_per_core`, `cache_cpus[]` | Counter scope: whether the counters count the whole core (ESP32-P4, GAP9), and how many cores share each cache level (Linux: read by `cache_topology()` from sysfs). Shared values are marked as estimates in the output. |
 
 ### Part A: platform layer
 
@@ -117,10 +121,15 @@ An unknown platform stops compilation with an `#error` instead of producing wron
 
 ### Step 3: measurement
 
-- **Stage markers.** `pmu_begin` stores a photo in the caller's slot; `pmu_end` subtracts and
-  adds to that stage's totals. For `main`, `core_read` is called before the first photo and
-  after the second, so reading the thread list is never part of the stage.
-- **`pmu_profile(name, fn)`**: `pmu_begin(0)`, `fn()`, `pmu_end(0)`, `pmu_report`.
+- **Checkpoints.** `self_slot()` returns the calling thread's slot (running `pmu_init` or
+  registering the thread the first time). `section()` finds the name in that thread's list or
+  adds it. `sec_begin` stores a photo of the counters and clocks; `sec_end` takes a second
+  photo, subtracts, and adds the difference to the section's totals and run count. For
+  `main`, `core_read` is called before the first photo and after the second, so reading the
+  thread list is never part of the section. `pmu_checkpoint` = `sec_end` of the open section
+  + `sec_begin` of the new one. Sections are per thread, so no locking is needed.
+- **`PMU_OFF` / `PMU_WHO`** (Linux): checked once in `pmu_init`; off makes every call return at once.
+- **`pmu_profile(name, fn)`**: `pmu_start(name)`, `fn()`, `pmu_stop(name)`, `pmu_report()`.
 
 ### Step 4: explanation
 
@@ -131,7 +140,8 @@ An unknown platform stops compilation with an `#error` instead of producing wron
 | `split_time(row)` | Fractions of wall time: `user` = cycles × `ns_per_cycle`; KERNEL = run − user; WAITING = wall − run, split into preempted (time waiting to run) and blocked; COMPUTE = issue + arith, MEMORY = exposed memory, STALLED = other, each scaled by user / wall. |
 | `label_of()` | The largest category, with its largest sub-category: `MEMORY / L3 misses`, `COMPUTE / waiting on results`, `WAITING / preempted`, … |
 | `print_tables()` | The four tables for any list of rows: what the code did; categories + label; sub-categories + explained + overlap; delays (memory total / exposed / hidden, preempted, blocked, switch counts). |
-| `report_thread()` / `pmu_report()` | Stage markers: one row per stage (per run), then "who used the core" for `main`. |
+| `thread_rows()`, `report_thread()` / `pmu_report()` | Checkpoints: one row per section (average per run, with the number of runs), then "who used the core" for `main`. An open `pmu_checkpoint` section is closed first. |
+| `csv_header()`, `csv_row()` | The same numbers as CSV: categories, sub-categories, delays, label, raw counts. |
 
 ### Run mode: `pmu_run(argv)` (Linux)
 
@@ -141,7 +151,7 @@ An unknown platform stops compilation with an `#error` instead of producing wron
    - **clone**: a new thread exists and is still stopped → `trk_add(new tid)` opens its counters (`perf_open_tid`) and a software task-clock (its running time in ns) before it runs.
    - **exit**: a thread is about to end → `trk_end` reads its counters, its task-clock, `/proc/<pid>/task/<tid>/schedstat` (time run, time waiting to run), and `status` (name, forced and voluntary switch counts).
    - The program's own signals are passed on unchanged.
-3. `report_run()` builds one `row_t` per thread plus an `ALL` row and calls `print_tables`.
+3. `report_run()` builds one `row_t` per thread plus an `ALL` row (threads with the same name get `:tid` added) and calls `print_tables`; with `PMU_CSV`, also the CSV.
 
 If the kernel does not record time waiting to run, `delay` is −1 and WAITING is not split.
 
@@ -149,7 +159,8 @@ If the kernel does not record time waiting to run, `delay` is −1 and WAITING i
 
 ## `pmurun.c`
 
-`pmu_init()` (hardware sweep), then `pmu_run(argv + 1)`.
+`pmu_init()` (hardware sweep); with no program, stop there (board only); otherwise
+`pmu_run(argv + 1)`. `PMU_OFF` is removed for `pmurun` itself and passed on to the program.
 
 ## `workload.c`: validation program with no harness calls
 
@@ -169,7 +180,13 @@ core (ESP32-P4), or one after another (GAP9). `SCALE` reduces the work on microc
 `app_main` (ESP-IDF) or `pmsis_kickoff` (GAP9): `pmu_init()`, then
 `pmu_profile("workload", …)`. Replace `workload_main` with any code to profile it.
 
-## `demo.c`: stage-marker validation
+## `demo.c`: checkpoint validation with known answers
 
-Stages `wait`, `compute`, `seq-mem`, `rand-mem`, `shared-cpu` (with two competitor threads
-started by `pmu_spawn`, each marking its own `comp-work` stage), 50 frames each.
+Sections `wait`, `compute`, `seq-mem`, `rand-mem`, `shared-cpu` (with two competitor threads
+started by `pmu_spawn`, each measuring its own `comp-work` section), 50 frames each.
+
+## `checkpoints_example.c`: checkpoints in an ordinary program
+
+`pmu_checkpoint("init")` → build a 64 MB table; `pmu_checkpoint("compute")` → dependent
+arithmetic; `pmu_checkpoint(NULL)`; then `pmu_start/pmu_stop("lookup")` around random reads,
+30 times. Expected: `init` MEMORY, `compute` COMPUTE, `lookup` MEMORY with 30 runs.

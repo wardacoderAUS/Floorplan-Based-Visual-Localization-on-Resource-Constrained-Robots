@@ -7,3 +7,6 @@ gap/build/
 results/
 workload
 pmurun
+checkpoints
+cp
+*.csv

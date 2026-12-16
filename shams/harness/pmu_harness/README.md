@@ -42,9 +42,52 @@ This harness:
 
 | Way | Program changes | Boards | Result |
 |---|---|---|---|
+| **Board only**: `./pmurun` | no program | Linux (Pi 5, Jetson) | the hardware diagnosis: counters, prices, memory tiers, counter scope |
 | **Run mode**: `./pmurun ./program args` | none | Linux (Pi 5, Jetson) | every thread, from its first instruction to its exit |
+| **Checkpoints**: `pmu_start("name")` / `pmu_stop("name")`, `pmu_checkpoint("name")`, C++ `PMU_SCOPE("name")` | add one line per part | all | each part (function, stage, chunk) of each thread, every run added up |
 | **Profile one call**: `pmu_profile("name", fn)` | compile with the harness | all (the way to profile any code on ESP32-P4, GAP9) | the whole call; every task that used the core |
-| **Stage markers**: `pmu_begin(s)` / `pmu_end(s)` | mark stages | all | each stage of each thread, per run |
+
+### Checkpoints: diagnose each part of a program
+
+A whole-program profile says which **thread** is slow; checkpoints say which **part** of it
+is slow and why. Any part of any program can be measured by adding calls around it:
+
+```c
+#include "pmu.h"
+
+pmu_start("load-map");   load_map();   pmu_stop("load-map");      /* one named section */
+
+pmu_checkpoint("init");                 /* consecutive parts: each checkpoint ends the previous one */
+build_tables();
+pmu_checkpoint("compute");
+run_filter();
+pmu_checkpoint(NULL);                   /* end the last part */
+```
+
+```cpp
+void Tracking::Track() { PMU_SCOPE("track"); ... }     /* C++: the whole function, one line */
+```
+
+- **Any place, any number of times.** A section can be started and stopped as often as
+  needed (every frame, every call of a function); each run is added to its totals and the
+  report shows the **average per run** and the number of runs.
+- **Nesting** is allowed (`frame-total` containing `orb-extract` and `track`); an outer
+  section's time includes its inner sections.
+- **Per thread.** Each thread keeps its own sections; `pmu_thread("name")` names a thread
+  in the report (otherwise `threadN`).
+- **No set-up needed.** The first call runs the hardware sweep (or call `pmu_init()` early,
+  before the program's threads start, so the sweep is not inside a section). On Linux the
+  report is printed when the program exits; `pmu_report()` prints it at any time.
+- `PMU_CSV=file.csv` also saves one CSV line per thread and section.
+- `PMU_OFF=1` switches every checkpoint off at run time, so one build serves both the
+  whole-program and the checkpoint experiments. `PMU_WHO=0` skips the "who used the core"
+  table, which reads every thread's clock at each checkpoint (less overhead in programs with
+  many short sections).
+- Cost: each checkpoint reads the counters (one system call per counter on Linux), a few
+  microseconds; sections much shorter than that should be grouped into a larger one.
+
+Example: `checkpoints_example.c` (a memory-heavy `init`, an arithmetic `compute`, and a
+`lookup` called 30 times). ORB-SLAM3 with checkpoints: `../orbslam3`.
 
 ---
 
@@ -73,7 +116,7 @@ level's price is the extra time of going one level further.
   it run. When a thread exits, the harness reads its counters, its running time, how long it
   waited to run (`/proc/<pid>/task/<tid>/schedstat`) and how often it was switched out. The
   program does not need to know about the harness, and its thread count does not need to be known.
-- **Profile one call / stage markers (all boards).** The counters and clocks are read before
+- **Profile one call / checkpoints (all boards).** The counters and clocks are read before
   and after; on microcontrollers, every task's running time is read from FreeRTOS too.
 
 ### What is counted
@@ -85,7 +128,7 @@ level's price is the extra time of going one level further.
 | `M1`, `M2`, `M3` | cache misses at level 1, 2, 3 | data not found at that level |
 | `S` | memory-stall cycles | cycles the core could not proceed because it was waiting for memory |
 | `LD, ST, INT, FP, SIMD, BR, MISP` | instruction mix | loads, stores, integer / floating-point / SIMD operations, branches, mispredicted branches |
-| `T_wall` | wall clock | the thread's lifetime (or the stage's duration) |
+| `T_wall` | wall clock | the thread's lifetime (or the section's duration) |
 | `T_run` | thread running time | time the thread was on a core (its own code + the OS working for it) |
 | `T_delay` | time waiting to run | ready, but another thread had the core (Linux scheduler statistics) |
 
@@ -105,7 +148,7 @@ core, so nearly all memory latency is exposed.
 
 ### The attribution
 
-For each thread (or stage), in cycles:
+For each thread (or section), in cycles:
 
 $$C_{model} = p_1 M_1 + p_2 M_2 + p_3 M_3 \qquad \text{(total memory latency: misses one at a time)}$$
 
@@ -143,16 +186,34 @@ Accuracy figures:
 
 ### Output
 
-For every thread (run mode) or stage (markers), four tables:
+For every thread (run mode) or section (checkpoints), four tables:
 
 1. **what the code did**: millions of instructions, IPC, loads/stores/int/fp/simd/branches as % of instructions, mispredictions as % of branches, misses per 1000 instructions at each level;
 2. **categories**: COMPUTE, MEMORY, STALLED, KERNEL, WAITING as % of wall time, and the label;
 3. **sub-categories**: issue, arith, L1/L2/L3, preempted, blocked, explained, overlap;
 4. **delays** (ms): memory total / exposed / hidden / hidden %, preempted, blocked, and how often the thread was switched out by force or gave up the core.
 
-Run mode adds an `ALL` row (the program's threads added up). Stage markers add, for the
-thread that called `pmu_init`, **who used the core** during each stage: every thread or task
-as a share of the time, plus other programs/OS and idle where the core's idle time is known.
+Run mode adds an `ALL` row (the program's threads added up); threads with the same name get
+their thread id added (`name:tid`). Checkpoints add, for the thread that called `pmu_init`,
+**who used the core** during each section: every thread or task as a share of the time, plus
+other programs/OS and idle where the core's idle time is known.
+
+### Counter scope: shared hardware
+
+Not every hardware counter belongs to one thread. The harness reports, at start-up, which
+values are **measured per thread** and which can only be **estimated** per thread:
+
+| Scope | Boards | Per thread |
+|---|---|---|
+| Counter saved and restored with the thread (Linux `perf` per-thread counters: cycles, instructions, the core's own cache refills, stall cycles) | Pi 5, Jetson | **measured** |
+| Private cache (L1; L2 on Cortex-A76/A78AE) | Pi 5, Jetson | **measured**: only this thread's accesses use it while it runs |
+| Cache shared by several cores (L3; marked `*` in the tables) | Pi 5, Jetson | the thread's **own misses are measured**, but how many of them are caused by other threads evicting its data cannot be separated: that part is an **estimate** |
+| Counter of the whole core (counts every task on the core) | ESP32-P4 (cycles, instructions, cache counters), GAP9 | **estimated**: per-task values are the core's counts during the section, split by each task's running time from FreeRTOS |
+
+Cache sharing is read from `/sys/devices/system/cpu/cpu0/cache/index*/shared_cpu_list` on
+Linux and is fixed in the code for the ESP32-P4 (L1 per core, L2 shared). Locking the cache
+or the core so that only one thread runs was rejected: it slows the program and changes the
+very behaviour being measured, and most boards give no control over the shared hardware.
 
 ---
 
@@ -207,8 +268,12 @@ to find its threads and explain them. Each thread has one known personality:
 | `shared1..3` | the compute work, all three forced onto one core | WAITING / preempted (about 2/3 each) |
 | main thread | starts the threads and waits | WAITING / blocked |
 
-**`demo.c`: the stage-marker test** (`wait`, `compute`, `seq-mem`, `rand-mem`, `shared-cpu`),
-which also exercises per-thread stage tables and the "who used the core" table.
+**`demo.c`: the checkpoint test with known answers** (`wait`, `compute`, `seq-mem`,
+`rand-mem`, `shared-cpu`), which also exercises per-thread section tables (`comp-work` in two
+competitor threads) and the "who used the core" table.
+
+**`checkpoints_example.c`: checkpoints in an ordinary program** (`init` = MEMORY,
+`compute` = COMPUTE, `lookup` = MEMORY, called 30 times).
 
 ---
 
@@ -216,12 +281,13 @@ which also exercises per-thread stage tables and the "who used the core" table.
 
 | File | Purpose |
 |---|---|
-| `pmu.h` | the API |
+| `pmu.h` | the API (checkpoints, run mode, C++ `PMU_SCOPE`) |
 | `pmu.c` | platform layer + hardware sweep + measurement + attribution + run mode |
-| `pmurun.c` | the `pmurun` launcher (Linux) |
+| `pmurun.c` | the `pmurun` launcher (Linux): board only, or a program |
 | `workload.c` | validation program with no harness calls |
 | `mcu_main.c` | microcontroller entry: `pmu_profile("workload", ...)` |
-| `demo.c` | stage-marker validation |
+| `demo.c` | checkpoint validation with known answers |
+| `checkpoints_example.c` | how to add checkpoints to a program |
 | `esp/` | ESP-IDF project (ESP32-P4) |
 | `gap/` | GAP SDK project (GAP9) |
 | `CODE_WALKTHROUGH.md` | what each part of the code does |
@@ -235,7 +301,8 @@ which also exercises per-thread stage tables and the "who used the core" table.
 
 ```bash
 sudo sysctl kernel.perf_event_paranoid=2          # allow reading hardware counters
-gcc -O2 pmu.c pmurun.c -o pmurun -pthread          # the launcher
+gcc -O2 pmu.c pmurun.c -o pmurun -pthread -lm      # the launcher
+./pmurun                                           # board only: the hardware diagnosis
 gcc -O2 workload.c -o workload -pthread            # the validation program (or any program)
 ./pmurun ./workload                                # profile it
 ./pmurun python3 my_script.py                      # ... or anything else
@@ -244,7 +311,8 @@ gcc -O2 workload.c -o workload -pthread            # the validation program (or 
 For the most accurate times, fix the clock speed while measuring:
 `sudo cpupower frequency-set -g performance` (or set the `performance` governor).
 
-Stage markers: `gcc -O2 pmu.c demo.c -o demo -pthread && ./demo`.
+Checkpoints: `gcc -O2 pmu.c checkpoints_example.c -o checkpoints -pthread -lm && ./checkpoints`
+(add `PMU_CSV=out.csv` to save a CSV). In a C++ program, compile `pmu.c` as C and link it.
 
 **ESP32-P4** (ESP-IDF installed; a recent version provides the cache counters). Builds
 `workload.c` + `mcu_main.c`; replace `workload_main` with any code to profile it.

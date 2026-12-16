@@ -13,6 +13,7 @@ Nano).
 | ├─ [`pmu_harness/`](harness/pmu_harness/) | the code, with method description and line-by-line walkthrough |
 | ├─ [`report/`](harness/report/) | the report (PDF and LaTeX source) |
 | ├─ [`experiments/`](harness/experiments/) | every experiment: raw output, conditions, results, analysis |
-| └─ [`reproducibility/`](harness/reproducibility/) | scripts and procedure to repeat every experiment |
+| ├─ [`reproducibility/`](harness/reproducibility/) | scripts and procedure to repeat every experiment |
+| └─ [`orbslam3/`](harness/orbslam3/) | ORB-SLAM3 with harness checkpoints |
 
 Start with [`harness/README.md`](harness/README.md).

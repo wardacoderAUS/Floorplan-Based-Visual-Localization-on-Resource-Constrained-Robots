@@ -80,7 +80,9 @@ The harness must (R1) work with any program, unchanged, without knowing how many
 \subsection{Architecture}
 Figure~\ref{fig:arch} shows the structure. The implementation, \code{pmu.c}, has two parts. \textbf{Part A}, the platform layer, is the only code that differs between boards: it opens and reads the counters (per thread where the board allows), provides the clocks, reports which threads or tasks used the core, and lists the board's memory regions. The compiler keeps exactly one platform section; an unknown platform stops compilation. \textbf{Part B}, the method, is identical on every board: the hardware sweep, the measurement, the attribution and the report.
 
-The harness offers three entry points (Table~\ref{tab:use}). Run mode is the main one on Linux boards. On microcontrollers, which cannot launch a separate program, the code to profile is compiled with the harness and run inside \code{pmu\_profile}. Stage markers remain available for timing parts of a program.
+The harness offers three entry points (Table~\ref{tab:use}). Run mode is the main one on Linux boards; with no program, \code{pmurun} reports the board alone (the hardware diagnosis of Section~\ref{sec:sweep}). On microcontrollers, which cannot launch a separate program, the code to profile is compiled with the harness and run inside \code{pmu\_profile}. Checkpoints measure individual parts of any program on every board.
+
+\paragraph{Checkpoints.} A whole-program profile shows which thread is slow; checkpoints show which \emph{part} of it is slow and why. A named section is opened with \code{pmu\_start("name")} and closed with \code{pmu\_stop("name")}; \code{pmu\_checkpoint("name")} closes the thread's previous checkpoint and opens the next, which suits consecutive phases such as an initialisation followed by a compute loop. In C++, \code{PMU\_SCOPE("name")} measures a whole function with one line. Sections can be placed anywhere, repeated any number of times, and nested; each thread keeps its own sections, so no locking is needed. Each run of a section adds the difference of two readings of the counters and clocks to the section's totals, and the report gives every section the same four tables as a thread, as an average per run, with the number of runs. The first call runs the hardware sweep, the report is printed when the program exits, and a CSV can be saved. An environment variable switches all checkpoints off at run time, so one build of an application serves both whole-program and per-section experiments.
 
 \begin{figure*}[t]
 \centering
@@ -88,7 +90,7 @@ The harness offers three entry points (Table~\ref{tab:use}). Run mode is the mai
   part/.style={draw, dashed, rounded corners=3pt, inner sep=6pt}, >={Stealth[length=2mm]}]
 \node[box, fill=black!5, minimum width=3.9cm] (e1) {\code{pmurun ./program}\\\footnotesize any Linux program, unchanged};
 \node[box, fill=black!5, right=4mm of e1, minimum width=3.6cm] (e2) {\code{pmu\_profile(name, fn)}\\\footnotesize any code, any board};
-\node[box, fill=black!5, right=4mm of e2, minimum width=3.6cm] (e3) {\code{pmu\_begin / pmu\_end}\\\footnotesize optional stage markers};
+\node[box, fill=black!5, right=4mm of e2, minimum width=3.6cm] (e3) {\code{pmu\_start / pmu\_stop}\\\footnotesize checkpoints, any part};
 \node[box, below=9mm of e1, minimum width=3.9cm] (sweep) {1. Hardware sweep\\ \footnotesize peak IPC, FP wait, tiers,\\ \footnotesize miss prices per level};
 \node[box, right=4mm of sweep, minimum width=3.6cm] (meas) {2. Measure every thread\\ \footnotesize counters, run time,\\ \footnotesize time waiting to run};
 \node[box, right=4mm of meas, minimum width=3.6cm] (expl) {3. Explain\\ \footnotesize categories, sub-categories,\\ \footnotesize hidden delay, $E$, label};
@@ -113,7 +115,8 @@ The harness offers three entry points (Table~\ref{tab:use}). Run mode is the mai
 \textbf{Entry point} & \textbf{Changes to the program} & \textbf{Measured} \\ \hline
 \code{pmurun} (Linux) & none & every thread, from its first instruction to its exit \\ \hline
 \code{pmu\_profile} (all) & compiled with the harness & the whole call; each task's share of the core \\ \hline
-stage markers (all boards) & marks stages & each stage of each thread \\ \hline
+checkpoints (all boards) & one line per part & each section of each thread, per run \\ \hline
+\code{pmurun} alone (Linux) & no program & the board: counters, prices, tiers \\ \hline
 \end{tabularx}
 \end{table}
 
@@ -228,7 +231,7 @@ WAITING & preempted; blocked (sleep, I/O, locks) \\ \hline
 \paragraph{Visible and hidden delays.} Shares describe how time was spent; they do not show latency overlapped with useful work. The harness therefore also reports, per thread, the total memory latency $D_{mem}=\tau C_{model}$, its exposed part $D_{exposed}=\tau C_{mem}$, and its hidden part $D_{hidden}=\tau(C_{model}-C_{mem})$, together with the preempted and blocked times. Because many misses can be outstanding at once, $D_{mem}$ may exceed the thread's lifetime. Preempted and blocked time are never hidden: while a thread is not running, it does no work.
 
 \subsection{Output}
-For every thread (run mode) or stage (markers), the report contains four tables: (1) \emph{what the code did}: instructions, IPC, loads, stores, integer, floating-point and SIMD operations and branches as a share of instructions, mispredictions as a share of branches, and misses per thousand instructions at each level; (2) the five \emph{categories} as shares of wall time, with the label; (3) the \emph{sub-categories}, with $E$ and $\Omega$; and (4) the \emph{delays}: memory total, exposed and hidden, preempted and blocked time, and forced and voluntary switch counts. Run mode adds a row for the whole program. \code{pmu\_init} has already printed the counters found, the prices and the memory tiers, so every report states what the board could measure.
+For every thread (run mode) or section (checkpoints), the report contains four tables: (1) \emph{what the code did}: instructions, IPC, loads, stores, integer, floating-point and SIMD operations and branches as a share of instructions, mispredictions as a share of branches, and misses per thousand instructions at each level; (2) the five \emph{categories} as shares of wall time, with the label; (3) the \emph{sub-categories}, with $E$ and $\Omega$; and (4) the \emph{delays}: memory total, exposed and hidden, preempted and blocked time, and forced and voluntary switch counts. Run mode adds a row for the whole program. \code{pmu\_init} has already printed the counters found, the prices and the memory tiers, so every report states what the board could measure.
 
 \subsection{Platform layer}
 Table~\ref{tab:platforms} summarises each platform section. On Linux, each counter is opened for one thread, counting user-space events, with the enabled and running times needed to correct for multiplexing. On ARM boards the harness opens an event only if the kernel lists it under \code{/sys/bus/event\_source/devices/armv8*/events/}; the kernel lists only events the core implements, so an L3 event is never opened on a core without L3, and the Cortex-A76 falls back from the memory-specific stall event to the general one.
@@ -353,7 +356,7 @@ static void sleeper(void) {
 
 \paragraph{\code{sleeper}, \code{shared1..3} and main.} The sleeper and the main thread spend most of their lives not running by their own choice, and should be labelled WAITING\,/\,blocked with mostly voluntary switches. The three shared threads run the same arithmetic as \code{compute} but are pinned to one core, so the scheduler must divide it among them: each should be WAITING\,/\,preempted about two thirds of the time, with many forced switches, while its running part still shows the COMPUTE signature of \code{compute}. Comparing \code{compute} with \code{shared1} isolates the effect of sharing a core.
 
-A second test, \code{demo.c}, exercises the stage markers, per-thread stage tables and the per-stage list of the threads that used the core.
+A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around a memory-heavy initialisation, an arithmetic phase and a lookup called thirty times.
 
 
 \section{Preliminary test}\label{sec:prelim}
@@ -487,7 +490,7 @@ T3 & 64 MB & 94.8 & DRAM \\ \hline
 \paragraph{Summary.} The test confirms, on an unmodified program, the thread discovery of run mode, the separation of running, preempted and blocked time, the expected WAITING labels and sub-categories, the timing-only memory tiers, and the explicit handling of missing counters. The counter-based parts of the method---the instruction mix, the COMPUTE, MEMORY, STALLED and KERNEL categories, and the visible and hidden memory delays---require a board that exposes its counters, and are the subject of the evaluation on the target boards.
 
 \section{Evaluation plan}
-Following the preliminary test, the harness will be evaluated on each target board by running the validation program unchanged, now with hardware counters. For each board we will report:
+Following the preliminary test, the harness will be evaluated on each target board twice: once alone (the board diagnosis, with no program) and once with the validation program, unchanged, now with hardware counters; then on ORB-SLAM3, per thread and per function. For each board we will report:
 \begin{itemize}
   \item \textbf{Board profile:} counters found, $IPC_{peak}$, $w_{fp}$, the prices $p_k$, and the memory tiers;
   \item \textbf{Label correctness:} whether each thread receives its expected label and sub-category;
@@ -500,6 +503,8 @@ Comparing the category tables across boards tests the central claim: that one un
 
 \section{Limitations}
 \begin{itemize}
+  \item \textbf{Shared hardware.} Not every counter describes one thread. Per-thread counters on Linux (cycles, instructions, the core's own cache refills and stall cycles) are saved and restored with the thread, and private caches (L1, and L2 on the Cortex-A76 and A78AE) serve only the running thread, so these values are measured per thread. A cache shared by several cores (L3 on the Pi~5 and Jetson) is different: a thread's own misses in it are counted, but how many of them were caused by other threads evicting its data cannot be separated. On the ESP32-P4 and GAP9 the counters belong to the whole core. Values that depend on shared resources are therefore reported as shared, and any per-thread value derived from them (for example from the thread's memory time or L1 misses) is an estimate, never a measured fact. The harness reads the cache sharing from the operating system and marks shared levels in its output. Isolating threads with locks was rejected: it slows the program, changes the behaviour being measured, and most boards give no control over shared hardware.
+  \item \textbf{Checkpoint cost.} Each checkpoint reads every counter (one system call per counter on Linux); sections much shorter than a few microseconds should be grouped into larger ones.
   \item \textbf{Counter multiplexing.} With more events than counters, counts are estimated from the fraction of time each was active; very short threads may have imprecise counts.
   \item \textbf{General stall event on the Cortex-A76.} The bound $\min(C_{model},S)$ removes stalls with no counted misses, but a thread that mixes misses with long-latency arithmetic may attribute some arithmetic stalls to memory.
   \item \textbf{Arithmetic wait is an upper bound per operation.} $w_{fp}$ is measured for fully dependent operations; it is capped by the cycles left, and only floating-point and SIMD operations are priced. Integer division and other long-latency operations remain in STALLED.
@@ -509,7 +514,7 @@ Comparing the category tables across boards tests the central claim: that one un
 \end{itemize}
 
 \section{Conclusion}
-We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its five categories are the same on every board, its sub-categories expose the detail each board offers, and it distinguishes visible from hidden delays and preempted from blocked time. A preliminary test on a laptop, without counters, confirmed the thread discovery, the scheduling categories and the timing-only memory tiers. The next steps are to run the validation program on the four target boards, to extend the GAP9 port to the cluster cores, and to profile real applications across the boards.
+We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its five categories are the same on every board, its sub-categories expose the detail each board offers, and it distinguishes visible from hidden delays and preempted from blocked time. A preliminary test on a laptop, without counters, confirmed the thread discovery, the scheduling categories and the timing-only memory tiers. Checkpoints extend the same explanation to any part of a program. The next steps are to run the board diagnosis, the validation program and the checkpoint example on the four target boards, to profile ORB-SLAM3 per thread and per function, and to extend the GAP9 port to the cluster cores.
 
 \begin{thebibliography}{9}\small
 \bibitem{lmbench} L.~McVoy and C.~Staelin, ``lmbench: Portable tools for performance analysis,'' in \emph{Proc. USENIX Annual Technical Conference}, 1996.

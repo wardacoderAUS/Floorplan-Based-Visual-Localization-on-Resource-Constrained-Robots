@@ -7,7 +7,8 @@ that results can be compared and checked.
 
 | File | What it does |
 |---|---|
-| `run_linux.sh` | On any Linux machine (Raspberry Pi 5, Jetson Orin Nano, a laptop, or Linux in Docker): records the machine's conditions, builds the harness and the validation program, profiles the program N times, saves everything in `experiments/<date>-<name>/` |
+| `run_linux.sh` | On any Linux machine (Raspberry Pi 5, Jetson Orin Nano, a laptop, or Linux in Docker): records the machine's conditions, builds the harness, then three passes, N times each: board only (no program), the test program `workload.c` under `pmurun`, and `checkpoints_example.c`; saves everything (with CSVs) in `experiments/<date>-<name>/` |
+| `../orbslam3/setup_orbslam3.sh`, `../orbslam3/run_orbslam3.sh` | ORB-SLAM3: build with checkpoints; run whole-program (per thread) and with checkpoints (per function) |
 | `run_mac_docker.sh` | On a Mac: records the Mac's details, then runs `run_linux.sh` inside a Linux container (Docker image `gcc:14`) |
 
 ## Why
@@ -24,7 +25,8 @@ everywhere, run the program several times, and never overwrite earlier results.
 |---|---|
 | `system.txt` | date; kernel; OS (and Jetson release); CPU model and topology (`lscpu`); number of cores; frequency governor of every core; `perf_event_paranoid`; counter devices and the ARM events the kernel lists; compiler version; temperatures before and after |
 | `host.txt` (Mac only) | macOS version, chip, cores, memory, Docker version and the CPUs/memory given to Docker |
-| `output.txt` | everything the harness printed: counters found, prices, memory tiers, and the four tables for every run |
+| `1-board-only/output.txt` | the hardware diagnosis alone: counters found, prices, memory tiers, counter scope |
+| `2-test-program/`, `3-checkpoints/` | `output.txt` (everything printed: the four tables for every run) and `run<i>.csv` (one line per thread or section) |
 
 ## Procedure on each board
 
