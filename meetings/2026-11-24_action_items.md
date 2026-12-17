@@ -29,20 +29,20 @@ Only thesis items. (Fall detection was also discussed, but it is not part of the
 
 Feedback: the harness and its results so far were approved.
 
-1. ~~**Limitation: shared hardware.**~~
-   - ~~Not every hardware counter is per thread. Private resources (e.g. L1) are measured per thread; shared resources (e.g. a shared L2/L3, depending on the board's memory hierarchy) are not.~~
-   - ~~Report shared resources as shared. A per-thread value for them is only an estimate (e.g. from the thread's memory time or L1 misses), never a measured fact.~~
-   - ~~Locking (mutexes) to isolate threads was rejected: it slows the program, and the hardware cannot be controlled.~~
-   - ~~State it in the limitations / gaps.~~
+1. **Limitation: shared hardware.** ✅
+   - Not every hardware counter is per thread. Private resources (e.g. L1) are measured per thread; shared resources (e.g. a shared L2/L3, depending on the board's memory hierarchy) are not.
+   - Report shared resources as shared. A per-thread value for them is only an estimate (e.g. from the thread's memory time or L1 misses), never a measured fact.
+   - Locking (mutexes) to isolate threads was rejected: it slows the program, and the hardware cannot be controlled.
+   - State it in the limitations / gaps.
 
    **Answer:** the harness reads which caches are shared and marks them (`*`) in its output; whole-core counters (ESP32-P4, GAP9) are marked as estimates. Added to the report's limitations.
    → [`shams/harness/pmu_harness/README.md`](../shams/harness/pmu_harness/README.md#counter-scope-shared-hardware), [`shams/harness/report/`](../shams/harness/report/)
 
-2. ~~**Checkpoints.** Functions that call the harness from inside any program, with a start and an end at any point, callable any number of times, to measure each part or function of an application separately (e.g. memory-heavy initialization vs compute) and diagnose each chunk's bottleneck.~~
+2. **Checkpoints.** ✅ Functions that call the harness from inside any program, with a start and an end at any point, callable any number of times, to measure each part or function of an application separately (e.g. memory-heavy initialization vs compute) and diagnose each chunk's bottleneck.
 
    **Answer:** `pmu_start("name")` / `pmu_stop("name")`, `pmu_checkpoint("name")`, and `PMU_SCOPE("name")` for C++; each part gets the same tables as a thread, averaged per run. Example: `checkpoints_example.c`.
    → [`shams/harness/pmu_harness/README.md`](../shams/harness/pmu_harness/README.md#checkpoints-diagnose-each-part-of-a-program)
 
 3. **Upload Raspberry Pi 5 and Jetson Orin Nano results**, twice per board: harness only (hardware diagnosis, no test program), then with the test program. *(scripts ready: [`run_linux.sh`](../shams/harness/reproducibility/run_linux.sh); runs pending)*
 
-4. **Run ORB-SLAM3 with the harness**: per thread, then per function with checkpoints. *(scripts ready: [`shams/harness/orbslam3/`](../shams/harness/orbslam3/); runs pending)*
+4. **Run ORB-SLAM3 with the harness**: per thread, then per function with checkpoints. *(scripts ready and tested: build, dataset download, runs and analysis in [`shams/harness/orbslam3/`](../shams/harness/orbslam3/); board runs pending)*

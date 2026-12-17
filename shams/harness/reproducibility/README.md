@@ -8,7 +8,7 @@ that results can be compared and checked.
 | File | What it does |
 |---|---|
 | `run_linux.sh` | On any Linux machine (Raspberry Pi 5, Jetson Orin Nano, a laptop, or Linux in Docker): records the machine's conditions, builds the harness, then three passes, N times each: board only (no program), the test program `workload.c` under `pmurun`, and `checkpoints_example.c`; saves everything (with CSVs) in `experiments/<date>-<name>/` |
-| `../orbslam3/setup_orbslam3.sh`, `../orbslam3/run_orbslam3.sh` | ORB-SLAM3: build with checkpoints; run whole-program (per thread) and with checkpoints (per function) |
+| `../orbslam3/setup_orbslam3.sh`, `get_euroc.py`, `run_orbslam3.sh`, `analyse_orbslam3.py` | ORB-SLAM3: build with checkpoints (fixed commit); download EuRoC MH_01_easy; run whole-program (per thread) and with checkpoints (per function); tables, figures and trajectory accuracy |
 | `run_mac_docker.sh` | On a Mac: records the Mac's details, then runs `run_linux.sh` inside a Linux container (Docker image `gcc:14`) |
 
 ## Why

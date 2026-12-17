@@ -38,6 +38,8 @@ bash reproducibility/run_mac_docker.sh macbook-air 3      # on a Mac
 ```
 
 The script creates `experiments/<date>-<name>/` with `system.txt` and the three pass folders.
-For ORB-SLAM3: `bash orbslam3/run_orbslam3.sh <board> <MH_01_easy folder> 3` (see `../orbslam3`). Rename
+For ORB-SLAM3: `OUT=experiments/04-raspberry-pi-5-orbslam3 bash orbslam3/run_orbslam3.sh raspberry-pi-5
+<MH_01_easy folder> 3`, then `python3 orbslam3/analyse_orbslam3.py <experiment folder> <MH_01_easy folder>`
+for the tables, figures and accuracy (see `../orbslam3`). Otherwise rename
 the folder with the next number (for example `02-raspberry-pi-5`), and add a `README.md`
 following experiment 01. See [`../reproducibility`](../reproducibility/) for the full procedure.

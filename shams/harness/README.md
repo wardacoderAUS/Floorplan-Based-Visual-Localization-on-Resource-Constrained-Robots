@@ -24,7 +24,7 @@ Targets: Raspberry Pi 5, Jetson Orin Nano, ESP32-P4, GAP9 (and any Linux machine
 |---|---|---|
 | [`literature-review/`](literature-review/) | the review of existing timing tools and the gap they leave | why this harness is needed |
 | [`pmu_harness/`](pmu_harness/) | the code: `pmu.c`, `pmu.h`, `pmurun.c`, checkpoints, the validation programs `workload.c`, `demo.c`, `checkpoints_example.c`, microcontroller projects; `README.md` (method, equations, usage) and `CODE_WALKTHROUGH.md` (every part of the code explained) | how it works, how to use it |
-| [`orbslam3/`](orbslam3/) | ORB-SLAM3 with harness checkpoints: patch, build and run scripts | profiling a real SLAM system, per thread and per function |
+| [`orbslam3/`](orbslam3/) | ORB-SLAM3 with harness checkpoints: patch, build, dataset, run and analysis scripts | profiling a real SLAM system, per thread and per function |
 | [`report/`](report/) | the report (PDF and LaTeX source) | the full academic description, results and analysis |
 | [`experiments/`](experiments/) | one folder per experiment: raw output, conditions, tables, figures, analysis | the results |
 | [`reproducibility/`](reproducibility/) | scripts and the exact procedure for every board | repeating any experiment |
@@ -72,5 +72,6 @@ them are estimates, never measured facts. Details: `pmu_harness/README.md`, "Cou
 | Checkpoints (named sections, C++ `PMU_SCOPE`, CSV), board-only mode, counter scope | done; tested on Linux (x86 run, ARM build) |
 | Experiment 01: laptop, Linux in Docker, no counters | done: thread discovery, preempted / blocked split, memory tiers confirmed |
 | Raspberry Pi 5, Jetson Orin Nano: board only, test program, checkpoints | next |
+| ORB-SLAM3: build, dataset, run and analysis scripts | done; full pipeline tested on Ubuntu 24.04 (x86) with EuRoC MH_01_easy (trajectory error 1.8-2.6 cm, as published) |
 | ORB-SLAM3 on Raspberry Pi 5 and Jetson Orin Nano (per thread, per function) | next |
 | ESP32-P4, GAP9 | to be confirmed on hardware |

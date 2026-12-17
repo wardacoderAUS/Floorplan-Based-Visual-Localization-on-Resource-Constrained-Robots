@@ -489,6 +489,56 @@ T3 & 64 MB & 94.8 & DRAM \\ \hline
 
 \paragraph{Summary.} The test confirms, on an unmodified program, the thread discovery of run mode, the separation of running, preempted and blocked time, the expected WAITING labels and sub-categories, the timing-only memory tiers, and the explicit handling of missing counters. The counter-based parts of the method---the instruction mix, the COMPUTE, MEMORY, STALLED and KERNEL categories, and the visible and hidden memory delays---require a board that exposes its counters, and are the subject of the evaluation on the target boards.
 
+\section{Application: ORB-SLAM3}\label{sec:orbslam}
+The validation program has threads with known behaviour; a real application tests whether the harness explains code whose behaviour is \emph{not} known in advance. We use ORB-SLAM3~\cite{orbslam3}, a widely used visual SLAM system and a representative workload for localization on a robot. It is a large C++ program (about 30\,000 lines, with the libraries g2o, DBoW2, OpenCV and Eigen) that runs three main threads: \emph{Tracking}, which estimates the camera pose for every image; \emph{LocalMapping}, which inserts keyframes, creates and removes map points and runs a local bundle adjustment; and \emph{LoopClosing}, which detects revisited places and corrects the map.
+
+\subsection{Instrumentation}
+ORB-SLAM3 is used at a fixed commit (v1.0, \code{4452a3c}) on every board. A script adds one line, \code{PMU\_SCOPE("name")}, at the top of 16 functions (Table~\ref{tab:orbsections}); each call of a function becomes one run of its section. It also names the two worker threads, calls \code{pmu\_init()} once in the system constructor, before the threads start, and adds \code{pmu.c} to the library. Nothing in the algorithm is changed. Sections nest: \code{frame-total} contains \code{orb-extract} and \code{track}, which contains the four tracking steps and \code{bow}.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Sections measured in ORB-SLAM3. Indented sections are inside the one above.}
+\label{tab:orbsections}
+\begin{tabularx}{\columnwidth}{|l|l|L|}
+\hline
+\textbf{Thread} & \textbf{Section} & \textbf{Function} \\ \hline
+Tracking & \code{frame-total} & one whole frame \\
+ & \quad\code{orb-extract} & ORB feature extraction \\
+ & \quad\code{track} & pose estimation after extraction \\
+ & \qquad\code{track-motion} & pose from the motion model \\
+ & \qquad\code{track-refkf} & pose from the reference keyframe \\
+ & \qquad\code{bow} & bag-of-words vector \\
+ & \qquad\code{track-localmap} & refinement with the local map \\
+ & \qquad\code{new-keyframe} & keyframe creation \\ \hline
+LocalMapping & \code{lm-process-kf} & keyframe insertion \\
+ & \code{lm-point-cull} & map-point culling \\
+ & \code{lm-new-points} & triangulation of new points \\
+ & \code{lm-neighbors} & fusion with neighbour keyframes \\
+ & \code{local-ba} & local bundle adjustment \\
+ & \code{lm-kf-cull} & keyframe culling \\ \hline
+LoopClosing & \code{lc-detect} & place recognition \\
+ & \code{lc-correct} & loop correction \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Experimental design}
+The input is the EuRoC MAV sequence MH\_01\_easy~\cite{euroc}: 3682 grayscale images ($752\times480$, 20 frames/s) of an industrial hall, with a ground-truth trajectory from a laser tracker. ORB-SLAM3 runs in monocular mode with its viewer off. Its example program sleeps between frames to keep the camera rate, so the Tracking thread is expected to be WAITING / blocked for most of its lifetime; this is the real-time behaviour of the system, and the work of each frame is given by the sections. One build is used in two modes, three runs each:
+\begin{itemize}
+  \item \textbf{Whole program:} ORB-SLAM3 under \code{pmurun} with the checkpoints switched off (\code{PMU\_OFF=1}). Every thread, including those created by the libraries, is explained over its lifetime without any change to the program.
+  \item \textbf{Checkpoints:} the same program with the checkpoints on. Each section is explained per call, inside the thread that runs it.
+\end{itemize}
+The conditions of each experiment (kernel, CPU, frequency governor, compiler, temperatures, ORB-SLAM3 commit and a fingerprint of the dataset) are recorded next to the results.
+
+\subsection{Metrics}
+For each thread and section we report the five categories, the cache level of the memory time, and the exposed and hidden memory delay. The \emph{bottleneck} of a thread is the section, among those that contain no other section, with the largest total time (time per call $\times$ calls). The \emph{cost of the checkpoints} is the change in the mean tracking time per frame, which the example program measures itself in both modes. \emph{Accuracy} is the absolute trajectory error (ATE). The ground truth gives the pose of the body (IMU) frame, about 7\,cm from the camera, so it is first moved to the camera with the calibrated camera-to-body transform of the dataset, $p=p_B+R_B\,t_{BS}$. With estimated positions $\hat{p}_i$ matched to these ground-truth positions $p_i$ by time, a similarity transform $(s,R,t)$ is fitted by the method of Umeyama~\cite{umeyama}, because monocular SLAM has no metric scale, and
+\begin{equation}
+\mathrm{ATE}=\sqrt{\tfrac{1}{N}\textstyle\sum_{i=1}^{N}\lVert p_i-(sR\hat{p}_i+t)\rVert^2}.
+\end{equation}
+ORB-SLAM3 is not deterministic from run to run, because its threads interleave differently, so the checkpoints are taken to leave accuracy unaffected if the ATE with checkpoints lies within the run-to-run spread without them. Comparing the same sections on the Raspberry Pi~5 and the Jetson Orin Nano shows how the two boards' hardware differences (Table~\ref{tab:platforms}) appear in a real workload.
+
+\subsection{Build}
+The original build files target older systems. The C++ standard was raised from C++11 to C++14 and any OpenCV~4 is accepted; Pangolin v0.8 is built with \code{<cstdint>} included explicitly (it is missing from one source file, an error from GCC~13 on); and the tests of the bundled Sophus library, which are not needed and fail with \code{-Werror} on recent compilers, are skipped. The scripts for the build, the dataset, the runs and the analysis are in the repository.
+
 \section{Evaluation plan}
 Following the preliminary test, the harness will be evaluated on each target board twice: once alone (the board diagnosis, with no program) and once with the validation program, unchanged, now with hardware counters; then on ORB-SLAM3, per thread and per function. For each board we will report:
 \begin{itemize}
@@ -516,7 +566,7 @@ Comparing the category tables across boards tests the central claim: that one un
 \section{Conclusion}
 We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its five categories are the same on every board, its sub-categories expose the detail each board offers, and it distinguishes visible from hidden delays and preempted from blocked time. A preliminary test on a laptop, without counters, confirmed the thread discovery, the scheduling categories and the timing-only memory tiers. Checkpoints extend the same explanation to any part of a program. The next steps are to run the board diagnosis, the validation program and the checkpoint example on the four target boards, to profile ORB-SLAM3 per thread and per function, and to extend the GAP9 port to the cluster cores.
 
-\begin{thebibliography}{9}\small
+\begin{thebibliography}{99}\small
 \bibitem{lmbench} L.~McVoy and C.~Staelin, ``lmbench: Portable tools for performance analysis,'' in \emph{Proc. USENIX Annual Technical Conference}, 1996.
 \bibitem{perfman} Linux man-pages project, ``\code{perf\_event\_open}(2) --- set up performance monitoring.''
 \bibitem{papi} P.~J.~Mucci, S.~Browne, C.~Deane, and G.~Ho, ``PAPI: A portable interface to hardware performance counters,'' in \emph{Proc. Department of Defense HPCMP Users Group Conference}, 1999.
@@ -524,6 +574,9 @@ We presented a small, portable harness that profiles how a board runs any progra
 \bibitem{topdown} A.~Yasin, ``A Top-Down method for performance analysis and counters architecture,'' in \emph{Proc. IEEE International Symposium on Performance Analysis of Systems and Software (ISPASS)}, 2014.
 \bibitem{sattolo} S.~Sattolo, ``An algorithm to generate a random cyclic permutation,'' \emph{Information Processing Letters}, vol.~22, no.~6, pp.~315--317, 1986.
 \bibitem{espidf} Espressif Systems, \emph{ESP-IDF Programming Guide}, ESP32-P4.
+\bibitem{orbslam3} C.~Campos, R.~Elvira, J.~J.~G\'omez~Rodr\'iguez, J.~M.~M.~Montiel, and J.~D.~Tard\'os, ``ORB-SLAM3: An accurate open-source library for visual, visual--inertial, and multimap SLAM,'' \emph{IEEE Transactions on Robotics}, vol.~37, no.~6, pp.~1874--1890, 2021.
+\bibitem{euroc} M.~Burri, J.~Nikolic, P.~Gohl, T.~Schneider, J.~Rehder, S.~Omari, M.~W.~Achtelik, and R.~Siegwart, ``The EuRoC micro aerial vehicle datasets,'' \emph{The International Journal of Robotics Research}, vol.~35, no.~10, pp.~1157--1163, 2016.
+\bibitem{umeyama} S.~Umeyama, ``Least-squares estimation of transformation parameters between two point patterns,'' \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, vol.~13, no.~4, pp.~376--380, 1991.
 \bibitem{gapsdk} GreenWaves Technologies, \emph{GAP SDK and PMSIS API documentation}.
 \end{thebibliography}
 

@@ -11,6 +11,9 @@ What it changes (nothing else):
   4. one PMU_SCOPE("name") line at the top of each function listed in SECTIONS below:
      each call of the function becomes one run of that section
   5. CMake: C++11 -> C++14 (needed by recent Pangolin/Eigen), OpenCV 4.4 -> any OpenCV 4
+  6. Examples/Monocular/mono_euroc.cc: print the median and mean tracking time per frame at
+     the end (the example already measures it, but no longer prints it); it is the same
+     measurement with and without checkpoints, so it shows what the checkpoints cost
 Running it twice does nothing the second time.
 """
 import os, re, shutil, sys
@@ -49,6 +52,14 @@ THREADS = {  # thread names (at most 15 characters)
     "src/LoopClosing.cc":  ("void LoopClosing::Run()",  "LoopClosing"),
 }
 INCLUDE = '#include "pmu.h"  /* harness checkpoints */\n'
+TIMES = """    {   /* added for the harness: tracking time per frame (measured by the example itself) */
+        vector<float> v(vTimesTrack.begin(), vTimesTrack.end());
+        sort(v.begin(), v.end());
+        double s = 0; for (float t : v) s += t;
+        cout << "median tracking time: " << v[v.size() / 2] << endl;
+        cout << "mean tracking time: " << s / v.size() << endl;
+    }
+"""
 
 def insert_after_brace(text, signature, line):
     """put `line` right after the opening brace of the function that starts with `signature`"""
@@ -94,6 +105,15 @@ def main():
         text = text.replace("add_library(${PROJECT_NAME} SHARED\n", "add_library(${PROJECT_NAME} SHARED\npmu/pmu.c\n", 1)
         open(cm, "w").write(text)
         print("patched: CMakeLists.txt")
+
+    ex = f"{orb}/Examples/Monocular/mono_euroc.cc"
+    text = open(ex).read()
+    if TIMES not in text:
+        if "    SLAM.Shutdown();\n" not in text:
+            sys.exit("not found: SLAM.Shutdown() in mono_euroc.cc")
+        text = text.replace("    SLAM.Shutdown();\n", "    SLAM.Shutdown();\n" + TIMES, 1)
+        open(ex, "w").write(text)
+        print("patched: Examples/Monocular/mono_euroc.cc")
 
 if __name__ == "__main__":
     main()

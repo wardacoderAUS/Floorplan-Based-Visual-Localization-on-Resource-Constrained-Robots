@@ -2,13 +2,13 @@
 
 The written report on the harness: what problem it solves, how the method works, how it
 generalizes to any program and any board, the validation program, the first experiment and
-its analysis, the evaluation plan and the limitations.
+its analysis, the ORB-SLAM3 experiment design, the evaluation plan and the limitations.
 
 ## What is in this folder
 
 | File | What it is |
 |---|---|
-| `Counter_Based_Harness_Report.pdf` | the report (8 pages, two-column) |
+| `Counter_Based_Harness_Report.pdf` | the report (10 pages, two-column) |
 | `report.tex` | its LaTeX source, so it can be edited and rebuilt |
 
 ## Contents of the report
@@ -22,9 +22,10 @@ its analysis, the evaluation plan and the limitations.
 | 4. Generalisation | why it works for any code and any hardware: eight design decisions; detail available per board |
 | 5. Validation program | design principles; the threads, their code and their expected labels |
 | 6. Preliminary test | the laptop experiment: setup, code used, results (tables and figure), analysis |
-| 7. Evaluation plan | what will be measured on the four target boards |
-| 8. Limitations | what the method cannot yet do |
-| 9. Conclusion | |
+| 7. Application: ORB-SLAM3 | a real SLAM system as the workload: instrumentation (16 sections), experimental design (EuRoC MH_01_easy, two modes), metrics (bottleneck, checkpoint cost, trajectory accuracy), build changes |
+| 8. Evaluation plan | what will be measured on the four target boards |
+| 9. Limitations | what the method cannot yet do |
+| 10. Conclusion | |
 
 ## How to rebuild the PDF
 

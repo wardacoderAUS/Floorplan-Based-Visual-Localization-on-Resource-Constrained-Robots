@@ -23,17 +23,25 @@ fi
 
 # 2. Pangolin (ORB-SLAM3 needs it to build, even with the viewer off)
 if [ ! -d Pangolin ]; then git clone --depth 1 -b v0.8 https://github.com/stevenlovegrove/Pangolin.git; fi
-cmake -S Pangolin -B Pangolin/build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF
+#    (-include cstdint: Pangolin v0.8 uses uint8_t without it, an error from GCC 13 on)
+cmake -S Pangolin -B Pangolin/build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF \
+      -DCMAKE_CXX_FLAGS="-include cstdint"
 cmake --build Pangolin/build -j"$JOBS"
 sudo cmake --install Pangolin/build && sudo ldconfig
 
-# 3. ORB-SLAM3, record the exact version, add the checkpoints
+# 3. ORB-SLAM3 at a fixed commit (the same code on every board), add the checkpoints
+COMMIT=4452a3c4ab75b1cde34e5505a36ec3f9edcdc4c4   # v1.0, last commit of UZ-SLAMLab/ORB_SLAM3
 if [ ! -d ORB_SLAM3 ]; then git clone https://github.com/UZ-SLAMLab/ORB_SLAM3.git; fi
+git -C ORB_SLAM3 checkout -q "$COMMIT"
 git -C ORB_SLAM3 rev-parse HEAD > ORB_SLAM3/VERSION_USED.txt
 python3 "$HERE/patch_orbslam3.py" ORB_SLAM3 "$HERE/../pmu_harness"
 
-# 4. build (build.sh uses unlimited "make -j": limit it)
+# 4. build (build.sh uses unlimited "make -j": limit it; the Sophus tests are not needed,
+#    ORB-SLAM3 uses only the Sophus headers, and they fail with -Werror on recent compilers)
 cd ORB_SLAM3
 sed -i "s/make -j[0-9]*$/make -j$JOBS/" build.sh
+sed -i 's/^cmake \.\. -DCMAKE_BUILD_TYPE=Release$/& -DBUILD_TESTS=OFF/' build.sh
 bash build.sh
-ls -l Examples/Monocular/mono_euroc && echo "ORB-SLAM3 ready in $ROOT/ORB_SLAM3"
+ls -l Examples/Monocular/mono_euroc lib/libORB_SLAM3.so Vocabulary/ORBvoc.txt
+nm -D lib/libORB_SLAM3.so | grep -q pmu_init || { echo "harness not linked into libORB_SLAM3.so"; exit 1; }
+echo "ORB-SLAM3 ready in $ROOT/ORB_SLAM3"
