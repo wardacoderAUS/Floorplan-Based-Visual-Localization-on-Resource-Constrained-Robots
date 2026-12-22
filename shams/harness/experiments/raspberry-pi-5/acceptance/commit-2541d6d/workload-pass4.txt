@@ -1,0 +1,43 @@
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+pass:     4 of 4, counting: instructions stall-frontend L1I-misses instr-walks  (detail pass: no split of the time)
+prices:   clock 2.399 GHz | peak 3.33 instructions/cycle | fp result +3.7 cycles | mispredict +20.8 | page walk +17.8 | page fault 2.37 us
+levels:   2nd level +7.5 alone, +0.6 overlapped | 3rd level +35.7 alone, +4.0 overlapped | main memory +268.2 alone, +28.3 overlapped (cycles)
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=1.7ns RAM 8KB=1.7ns RAM 16KB=1.7ns RAM 32KB=1.7ns RAM 64KB=1.7ns | T1 RAM 128KB=4.8ns RAM 256KB=4.8ns | T2 RAM 512KB=6.5ns | T3 RAM 1024KB=15.2ns RAM 2048KB=16.9ns | T4 RAM 4096KB=65.7ns | T5 RAM 8192KB=89.0ns RAM 16384KB=99.4ns RAM 32768KB=107.4ns RAM 65536KB=110.7ns
+
+=== program: /home/shams/acceptance-1/workload   exit code 0   run time 224.2 ms   threads 8 ===
+
+-- what the code did (n/m = not counted in this pass) --
+thread            Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+workload           29.47  2.01 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.15    0.00
+compute           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.00    0.00
+rand-mem           64.00  0.22 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.01    0.00
+seq-mem           536.87  2.30 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.00    0.00
+sleeper             0.01  0.10 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m  138.68    4.06
+shared1           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.00    0.00
+shared2           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.00    0.00
+shared3           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.00    0.00
+----
+ALL              1430.35  1.21 |     n/m     n/m     n/m     n/m     n/m     n/m |     n/m     n/m     n/m |     n/m     n/m    0.01    0.00
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- front end and address translation (share of wall time; the split of the time is in pass 1) --
+thread            time ms | FRONT-END   fetch~ mispred~ | data walks<=
+workload           224.12 |     0.0%      n/m      n/m |          n/m
+compute             67.01 |     0.0%      n/m      n/m |          n/m
+rand-mem           124.27 |     0.0%      n/m      n/m |          n/m
+seq-mem             97.93 |     0.0%      n/m      n/m |          n/m
+sleeper            113.94 |     0.0%      n/m      n/m |          n/m
+shared1            200.98 |     0.0%      n/m      n/m |          n/m
+shared2            198.34 |     0.0%      n/m      n/m |          n/m
+shared3            192.26 |     0.0%      n/m      n/m |          n/m
+----
+ALL               1218.86 |     0.0%      n/m      n/m |          n/m
+(~ estimate; data walks: page-table walks x their price one at a time, so the most they can cost;
+ in pass 1 this time is part of MEMORY)
+
+quality:  8 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+saved /home/shams/acceptance-1/workload-pass4.csv
+(ALL = the threads added up: a program can use several cores at once, so its time can
+ exceed the run time)

@@ -8,6 +8,7 @@ It builds the harness, runs programs whose answer is known, and prints PASS, FAI
   - 5 runs of workload.c under pmurun and 5 runs of checkpoints_example.c (pass 1)
   - 1 run of demo.c (front end), 1 run of workload.c per detail pass, 2 board-only runs of an -O3 build
   - 5 runs of border_case.c and 1 per detail pass: counts and cycles are checked, its label is only printed
+The folder also keeps the state of the machine and the checksums of the code (system.txt, code-used.txt).
 A label that names two causes (" + " or " and ") does not pass where one cause is expected.
 SKIP: the board does not have the counter the line needs. Exit code 0 only if nothing FAILED.
 Everything printed by the runs is kept in the output folder (default: a new folder in /tmp).
@@ -64,14 +65,39 @@ def run(out, tag, cmd, **env):
     text = p.communicate()[0]
     with open(os.path.join(out, tag + ".txt"), "w") as f:
         f.write(text)
-    rows = {}
+    if p.returncode != 0:
+        say("      %s ended with code %s" % (tag, p.returncode))
+    return load(out, tag)
+
+
+def load(folder, tag):
+    """the output of one run, from its files"""
+    rows, path = {}, os.path.join(folder, tag + ".csv")
+    with open(os.path.join(folder, tag + ".txt")) as f:
+        text = f.read()
     if os.path.exists(path):
         with open(path) as f:
             for r in csv.DictReader(f):
                 rows[(r["thread"], r["section"])] = r
-    if p.returncode != 0:
-        say("      %s ended with code %s" % (tag, p.returncode))
     return text, rows
+
+
+def conditions(out, when):
+    """the machine and the code, recorded as for every experiment (reproducibility/conditions.sh)"""
+    script = '. "$0"; conditions_%s >> "$1/system.txt" 2>&1' % when + ('; keep_code "$1"' if when == "before" else "")
+    subprocess.call(["bash", "-c", script, os.path.join(HERE, "..", "reproducibility", "conditions.sh"), out])
+
+
+def running_ms(row):
+    """time on a core: wall time without WAITING"""
+    t, w = val(row, "time_ms"), val(row, "waiting_pct")
+    return t * (1 - w / 100) if t is not None and w is not None and w < 100 else None
+
+
+def of_running(row, key):
+    """a category as a share of the running time instead of the wall time"""
+    v, w = val(row, key), val(row, "waiting_pct")
+    return v if v is None or w is None or w >= 100 else 100 * v / (100 - w)
 
 
 def val(row, key):
@@ -107,6 +133,7 @@ def main():
     if os.path.isdir(out) and os.listdir(out):
         sys.exit("%s is not empty: nothing is overwritten" % out)
     os.makedirs(out, exist_ok=True)
+    conditions(out, "before")
     pmurun = build(out, "pmurun", ["pmu.c", "pmurun.c"])
     pmurun3 = build(out, "pmurun-O3", ["pmu.c", "pmurun.c"], ("-O3", "-march=native"))
     workload = build(out, "workload", ["workload.c"])
@@ -212,12 +239,25 @@ def main():
     check(abs(four[RUNS // 2] / two[RUNS // 2] - 1) <= 0.05 if ok else None, "4 chains take the same cycles as 2 (within 5%): not limited by issue",
           "%.3f and %.3f cycles per pass (medians)" % (four[RUNS // 2] / PASSES, two[RUNS // 2] / PASSES) if ok else "not counted")
 
-    say("\n-- repeatability over %d runs (points of wall time) --" % RUNS)
+    say("\n-- repeatability over %d runs --" % RUNS)
     cats = ["compute_pct", "memory_pct", "frontend_pct", "system_pct", "waiting_pct", "unexplained_pct"]
     def stable(runs, key, name, limit):
         sp = [(spread([val(d.get(key), k) for _, d in runs]) or 0, k[:-4]) for k in cats]
-        check(max(sp)[0] <= limit, "%s: every category within %d points" % (name, limit), "largest: %s %.1f" % (max(sp)[1], max(sp)[0]))
-    for t in ("compute", "rand-mem", "seq-mem", "sleeper", "shared1", "shared2", "shared3"):
+        check(max(sp)[0] <= limit, "%s: every category within %d points of wall time" % (name, limit), "largest: %s %.1f" % (max(sp)[1], max(sp)[0]))
+    # Threads that should run all the time test how the running time is divided. The operating system may still take
+    # their core for a moment, which is not a fault of the harness: so shares of the RUNNING time, and the running time itself.
+    for t in ("compute", "rand-mem", "seq-mem"):
+        rs = [d.get((t, P)) for _, d in w]
+        sp = [(spread([of_running(r, k) for r in rs]) or 0, k[:-4]) for k in cats if k != "waiting_pct"]
+        check(max(sp)[0] <= 3, "%s: every category within 3 points of running time" % t, "largest: %s %.2f" % (max(sp)[1], max(sp)[0]))
+        ms = [running_ms(r) for r in rs]
+        ok = None not in ms and min(ms) > 0
+        check(max(ms) <= 1.02 * min(ms) if ok else None, "%s: running time within 2%%" % t, "%.2f..%.2f ms (%.2f%%)" % (min(ms), max(ms), 100 * (max(ms) / min(ms) - 1)) if ok else "not measured")
+        if ok:
+            off = [val(r, "time_ms") - x for r, x in zip(rs, ms)]
+            say("      %s waited %s ms (no limit: decided by the operating system)" % (t, " / ".join("%.2f" % x for x in off)))
+    # Threads whose answer IS the waiting: shares of wall time.
+    for t in ("sleeper", "shared1", "shared2", "shared3"):
         stable(w, (t, P), t, 3)
     for t in ("compute", "lookup"):
         stable(c, ("main", t), "checkpoint " + t, 3)
@@ -231,6 +271,7 @@ def main():
     say("\nRESULT: %s   (%d passed, %d failed, %d skipped)" % ("FAIL" if results["FAIL"] else "PASS", results["PASS"], results["FAIL"], results["SKIP"]))
     for x in ("pmurun", "pmurun-O3", "workload", "border_case", "checkpoints", "demo"):
         os.remove(os.path.join(out, x))
+    conditions(out, "after")
     with open(os.path.join(out, "acceptance.txt"), "w") as fh:
         fh.write("\n".join(log) + "\n")
     return 1 if results["FAIL"] else 0

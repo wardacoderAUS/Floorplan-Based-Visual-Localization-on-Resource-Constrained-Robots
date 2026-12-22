@@ -1,0 +1,129 @@
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+pass:     1 of 4, counting: L1D-misses L2-misses L3-misses stall-backend stall-frontend instructions
+prices:   clock 2.399 GHz | peak 3.33 instructions/cycle | fp result +3.7 cycles | mispredict +20.8 | page walk +19.7 | page fault 2.52 us
+levels:   2nd level +7.5 alone, +0.6 overlapped | 3rd level +35.5 alone, +3.9 overlapped | main memory +268.2 alone, +29.3 overlapped (cycles)
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=1.7ns RAM 8KB=1.7ns RAM 16KB=1.7ns RAM 32KB=1.7ns RAM 64KB=1.7ns | T1 RAM 128KB=4.8ns RAM 256KB=4.8ns | T2 RAM 512KB=7.1ns | T3 RAM 1024KB=15.1ns RAM 2048KB=16.8ns | T4 RAM 4096KB=65.5ns | T5 RAM 8192KB=89.1ns RAM 16384KB=101.3ns RAM 32768KB=111.4ns RAM 65536KB=113.6ns
+
+=== thread: main (average per run of each section) ===
+section          runs
+wait               50
+compute            50
+seq-mem            50
+rand-mem           50
+branchy            50
+shared-cpu         50
+
+-- what the code did (n/m = not counted in this pass) --
+section           Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+wait                0.00  0.26 |     n/m     n/m     n/m     n/m     n/m     n/m |   31.37   66.18   37.68 |     n/m     n/m     n/m     n/m
+compute             1.20  1.50 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+seq-mem            67.11  2.33 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.90    0.19   15.42 |     n/m     n/m     n/m     n/m
+rand-mem            9.44  0.30 |     n/m     n/m     n/m     n/m     n/m     n/m |  111.00  111.28  105.46 |     n/m     n/m     n/m     n/m
+branchy             0.90  0.43 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+shared-cpu         76.80  1.50 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+section           time ms | COMPUTE~  MEMORY~ FRONT-END  SYSTEM WAITING  UNEXPL. | label
+wait                 2.06 |    0.0%     0.0%     0.0%      0.4%   99.5%    0.0%  | WAITING / blocked
+compute              0.34 |   99.3%     0.0%     0.0%      0.6%    0.1%    0.0%  | COMPUTE / issue
+seq-mem             12.05 |   90.1%     9.6%     0.0%      0.2%    0.0%    0.0%  | COMPUTE / issue
+rand-mem            13.33 |    9.7%    90.0%     0.0%      0.3%    0.0%    0.0%  | MEMORY / off-chip
+branchy              0.89 |   74.7%     0.0%    24.5%      0.6%    0.2%    0.0%  | COMPUTE / issue
+shared-cpu          64.55 |   33.1%     0.0%     0.0%      0.1%   66.9%    0.0%  | WAITING / preempted
+(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)
+
+-- sub-categories (the detail this board can give; share of wall time) --
+section        |   issue results~ | on-chip~ off-chip~    memory range |  fetch~ mispr.~ | faults~  other~ | preempt blocked  device
+wait           |    0.0%    0.0% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.4% |    0.0%   99.5%     n/m
+compute        |   49.6%   49.6% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.6% |    0.0%    0.1%     n/m
+seq-mem        |   81.9%    8.2% |    0.1%     9.5%      1.4..17.8% |     n/m     n/m |    0.0%    0.2% |    0.0%    0.0%     n/m
+rand-mem       |    9.7%    0.0% |    0.6%    89.4%     90.0..90.0% |     n/m     n/m |    0.0%    0.3% |    0.0%    0.0%     n/m
+branchy        |   57.2%   17.5% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.6% |    0.1%    0.1%     n/m
+shared-cpu     |   16.5%   16.5% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.1% |   66.9%    0.0%     n/m
+(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)
+(shared caches: each thread's own misses are counted, but the extra misses it suffers because other
+ threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory alone = every miss at its full latency; hidden = the part that certainly
+   cost nothing, because misses overlapped each other or other work --
+section        |  mem alone   exposed~   hidden>= |  preempted    blocked | forced-sw volunt-sw    faults
+wait           |      0.001      0.000      0.001 |      0.000      2.051 |       n/m       n/m         0
+compute        |      0.000      0.000      0.000 |      0.000      0.000 |       n/m       n/m         0
+seq-mem        |      1.609      1.160      0.000 |      0.003      0.001 |       n/m       n/m         0
+rand-mem       |    112.037     11.997    100.040 |      0.005      0.001 |       n/m       n/m         0
+branchy        |      0.000      0.000      0.000 |      0.001      0.001 |       n/m       n/m         0
+shared-cpu     |      0.001      0.000      0.000 |     43.174      0.002 |       n/m       n/m         0
+
+quality:  300 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+
+-- who used the core during each section (share of wall time; others = other programs and the OS) --
+wait           | main 2% |
+compute        | main 100% |
+seq-mem        | main 100% |
+rand-mem       | main 100% |
+branchy        | main 100% |
+shared-cpu     | main 33% | comp1 33% | comp2 34% |
+
+=== thread: comp1 (average per run of each section) ===
+section          runs
+comp-work        3286
+
+-- what the code did (n/m = not counted in this pass) --
+section           Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+comp-work           1.20  1.50 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+section           time ms | COMPUTE~  MEMORY~ FRONT-END  SYSTEM WAITING  UNEXPL. | label
+comp-work            0.99 |   33.5%     0.0%     0.0%      0.2%   66.3%    0.0%  | WAITING
+(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)
+
+-- sub-categories (the detail this board can give; share of wall time) --
+section        |   issue results~ | on-chip~ off-chip~    memory range |  fetch~ mispr.~ | faults~  other~ | preempt blocked  device
+comp-work      |   16.8%   16.8% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.2% |     n/m     n/m     n/m
+(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)
+(shared caches: each thread's own misses are counted, but the extra misses it suffers because other
+ threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory alone = every miss at its full latency; hidden = the part that certainly
+   cost nothing, because misses overlapped each other or other work --
+section        |  mem alone   exposed~   hidden>= |  preempted    blocked | forced-sw volunt-sw    faults
+comp-work      |      0.000      0.000      0.000 |        n/m        n/m |       n/m       n/m         0
+
+quality:  3286 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+
+=== thread: comp2 (average per run of each section) ===
+section          runs
+comp-work        3234
+
+-- what the code did (n/m = not counted in this pass) --
+section           Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+comp-work           1.20  1.50 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+section           time ms | COMPUTE~  MEMORY~ FRONT-END  SYSTEM WAITING  UNEXPL. | label
+comp-work            0.95 |   35.0%     0.0%     0.0%      0.2%   64.9%    0.0%  | WAITING
+(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)
+
+-- sub-categories (the detail this board can give; share of wall time) --
+section        |   issue results~ | on-chip~ off-chip~    memory range |  fetch~ mispr.~ | faults~  other~ | preempt blocked  device
+comp-work      |   17.5%   17.5% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.2% |     n/m     n/m     n/m
+(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)
+(shared caches: each thread's own misses are counted, but the extra misses it suffers because other
+ threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory alone = every miss at its full latency; hidden = the part that certainly
+   cost nothing, because misses overlapped each other or other work --
+section        |  mem alone   exposed~   hidden>= |  preempted    blocked | forced-sw volunt-sw    faults
+comp-work      |      0.000      0.000      0.000 |        n/m        n/m |       n/m       n/m         0
+
+quality:  3234 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+
+saved /home/shams/acceptance-2/demo1.csv
+
+expected:  wait=WAITING  compute=COMPUTE/waiting on results  seq-mem=COMPUTE with some MEMORY
+           rand-mem=MEMORY/off-chip  branchy=high FRONT-END  shared-cpu=WAITING/preempted (main, comp1, comp2 about 1/3 each)

@@ -8,7 +8,7 @@ every number in a README or in the report can be traced to a raw file here.
 | Folder | Board | Counters | What was run | Status |
 |---|---|---|---|---|
 | [`laptop/`](laptop/) | MacBook Air, Linux in Docker | none | test program: finding threads, running / preempted / blocked, memory latencies | done |
-| `raspberry-pi-5/` | Raspberry Pi 5 (Cortex-A76) | cycles + 6 | test programs, ORB-SLAM3 | runs of the current harness pending; the first try is complete in [`archived/harness-first-try/`](../../archived/harness-first-try/) |
+| [`raspberry-pi-5/`](raspberry-pi-5/) | Raspberry Pi 5 (Cortex-A76) | cycles + 6 | test programs, ORB-SLAM3 | acceptance test: three runs, each failed by one line; experiments wait until it passes; the first try is complete in [`archived/harness-first-try/`](../../archived/harness-first-try/) |
 | `jetson-nano/` | Jetson Nano (Cortex-A57) | cycles + 6, no stall counters | test programs, ORB-SLAM3 | planned |
 | `esp32-p4/` | ESP32-P4 | cycles, instructions, cache line fills | test programs | planned |
 | `gap9/` | GAP9 | cycles + 1 | test programs | planned |
@@ -20,6 +20,7 @@ A folder is created when it has results, not before.
 ```
 <board>/
   README.md                   what we expected, results, analysis, comparison with the first try
+  acceptance/                 acceptance tests that were run on their own, one folder per commit of the code
   test-programs/              acceptance test, board check, workload.c, checkpoints_example.c
   orbslam3/                   ORB-SLAM3 on EuRoC MH_01_easy
 ```
@@ -49,6 +50,13 @@ python3 reproducibility/compare_tries.py ../archived/harness-first-try/results/t
 
 In each part, `output.txt` and `run<i>.csv` belong to pass 1 (the split of the time); `detail.txt` and `pass<p>.csv` to the
 further groups of counters (instruction mix, front end).
+
+| In `acceptance/commit-<id>/` | What it is |
+|---|---|
+| `acceptance.txt` | PASS / FAIL per line |
+| `workload<i>`, `checkpoints<i>`, `border<i>`, `demo1`, `board-O3-<i>` | output (`.txt`), one row per thread or section (`.csv`), raw calibration (`-sweep.csv`) of each run |
+| `workload-pass<p>`, `border-pass<p>` | the same for the further groups of counters |
+| `system.txt`, `code-used.txt` | the machine and the code (not saved by the first three runs) |
 
 ## Adding a result
 

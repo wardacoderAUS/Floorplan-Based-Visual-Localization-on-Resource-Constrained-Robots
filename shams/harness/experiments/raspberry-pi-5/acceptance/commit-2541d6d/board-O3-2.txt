@@ -1,0 +1,7 @@
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+pass:     1 of 4, counting: L1D-misses L2-misses L3-misses stall-backend stall-frontend instructions
+prices:   clock 2.399 GHz | peak 3.33 instructions/cycle | fp result +3.7 cycles | mispredict +20.1 | page walk +17.4 | page fault 2.47 us
+levels:   2nd level +7.5 alone, +0.3 overlapped | 3rd level +35.8 alone, +6.2 overlapped | main memory +269.3 alone, +28.4 overlapped (cycles)
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=1.7ns RAM 8KB=1.7ns RAM 16KB=1.7ns RAM 32KB=1.7ns RAM 64KB=1.7ns | T1 RAM 128KB=4.8ns RAM 256KB=4.8ns | T2 RAM 512KB=7.4ns | T3 RAM 1024KB=15.0ns RAM 2048KB=19.1ns | T4 RAM 4096KB=65.6ns | T5 RAM 8192KB=89.5ns RAM 16384KB=101.2ns RAM 32768KB=106.5ns RAM 65536KB=106.9ns

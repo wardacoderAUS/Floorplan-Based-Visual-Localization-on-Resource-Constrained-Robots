@@ -1,0 +1,10 @@
+thread,section,runs,time_ms,compute_pct,memory_pct,frontend_pct,system_pct,waiting_pct,unexplained_pct,issue_pct,results_pct,onchip_pct,offchip_pct,memory_lo_pct,memory_hi_pct,fetch_pct,mispredict_pct,faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,mem_alone_ms,mem_exposed_ms,mem_hidden_ms,label,pass,scaled,lost,backwards,page_faults,cycles,instructions,L1D-misses,L2-misses,L3-misses,stall-backend,stall-memory,stall-frontend,stall-dependency,active-cycles,mispredicts,fp-ops,simd-ops,data-walks,loads,stores,int-ops,branches,L1I-misses,L2I-misses,instr-walks
+workload,whole-program,1,218.3826,,,0.04,5.26,91.94,,,,,,,,,,4.68,0.58,0.00,91.94,,,,,WAITING / blocked,4,0,0,0,4158,14674471,29466216,,,,,,188960,,,,,,,,,,,4510,,106
+compute,whole-program,1,66.9812,,,0.02,0.23,0.16,,,,,,,,,,0.02,0.21,0.04,0.12,,,,,SYSTEM / other,4,0,0,0,5,160040736,240002485,,,,,,29981,,,,,,,,,,,572,,30
+rand-mem,whole-program,1,124.0256,,,0.00,0.29,0.05,,,,,,,,,,0.00,0.29,0.03,0.02,,,,,SYSTEM / other,4,0,0,0,0,296514647,64001174,,,,,,10776,,,,,,,,,,,444,,29
+seq-mem,whole-program,1,98.3553,,,0.01,0.24,0.86,,,,,,,,,,0.00,0.24,0.79,0.07,,,,,WAITING / preempted,4,0,0,0,0,233343155,536872100,,,,,,23157,,,,,,,,,,,427,,29
+sleeper,whole-program,1,113.7951,,,0.01,0.39,99.60,,,,,,,,,,0.00,0.38,9.44,90.16,,,,,WAITING / blocked,4,0,0,0,2,50208,7629,,,,,,39173,,,,,,,,,,,891,,26
+shared1,whole-program,1,200.9888,,,0.00,0.10,66.72,,,,,,,,,,0.00,0.10,66.71,0.01,,,,,WAITING / preempted,4,0,0,0,0,160011621,240001922,,,,,,5790,,,,,,,,,,,303,,6
+shared2,whole-program,1,200.7040,,,0.00,0.09,66.67,,,,,,,,,,0.00,0.09,66.66,0.01,,,,,WAITING / preempted,4,0,0,0,0,160008586,240001203,,,,,,4673,,,,,,,,,,,309,,12
+shared3,whole-program,1,200.3292,,,0.00,0.08,66.62,,,,,,,,,,0.00,0.08,66.61,0.01,,,,,WAITING / preempted,4,0,0,0,0,160007962,240001203,,,,,,4244,,,,,,,,,,,269,,4
+ALL,whole-program,1,1223.5618,,,0.01,1.08,58.56,,,,,,,,,,0.84,0.24,33.74,24.82,,,,,WAITING / preempted,4,0,0,0,4165,1184651386,1590353932,,,,,,306754,,,,,,,,,,,7725,,242

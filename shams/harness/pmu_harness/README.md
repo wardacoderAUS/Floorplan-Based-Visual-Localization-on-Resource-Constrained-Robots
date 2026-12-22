@@ -196,10 +196,11 @@ UNEXPLAINED. All of these are estimates.
 **Time.** With `tau` the length of a cycle: `T_user = tau C`, `SYSTEM = T_run - T_user`, `WAITING = T_wall - T_run`.
 
 **Label.** The largest category and its largest sub-category. Every other one within 6 points of the largest is named too: each share may vary by 3
-points between runs, so the order of two closer shares could change with the run. Two names mean *too close to order*.
+points between runs, so the order of two closer shares could change with the run. Two names mean *too close to order*. When the operating system takes the core
+away for a moment, WAITING can change by more than that. Detail passes do not divide the time and give no label.
 
 **What a share does not say.** Shares of cycles show what the core was doing, not always what would make the program faster. With 4 chains of
-arithmetic, the Cortex-A76 issues instructions in half of the cycles, yet a pass takes the same 4 cycles as with 3 chains: the wait for the
+arithmetic, the Cortex-A76 issues instructions in half of the cycles, yet a pass takes the same 4 cycles as with 2 chains: the wait for the
 previous result sets the pace ([`CHANGES.md`](CHANGES.md#the-second-acceptance-run)). To find out what limits a program, change it and measure again.
 
 **Hidden latency** = every miss at its price alone, minus the upper end of the MEMORY range: the part that certainly cost
@@ -364,4 +365,4 @@ cd gap && cmake -B build && cmake --build build --target run
 
 **Status.** The Linux version was run on emulated Cortex-A57 and Cortex-A76 boards (kernels 6.12 and 4.9) and on x86-64.
 The ESP32-P4 and GAP9 sections were compiled against stand-in headers only. On the Raspberry Pi 5 the
-first acceptance run passed 32 of 33 lines, the second 35 of 36; it has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).
+acceptance test passed 38 of 39 lines at best so far; it has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).

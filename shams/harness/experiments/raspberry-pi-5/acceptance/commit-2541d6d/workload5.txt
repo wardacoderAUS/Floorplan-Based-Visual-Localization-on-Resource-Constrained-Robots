@@ -1,0 +1,72 @@
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+pass:     1 of 4, counting: L1D-misses L2-misses L3-misses stall-backend stall-frontend instructions
+prices:   clock 2.399 GHz | peak 3.33 instructions/cycle | fp result +3.7 cycles | mispredict +20.8 | page walk +17.2 | page fault 2.71 us
+levels:   2nd level +7.5 alone, +0.5 overlapped | 3rd level +35.6 alone, +4.0 overlapped | main memory +268.1 alone, +27.9 overlapped (cycles)
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=1.7ns RAM 8KB=1.7ns RAM 16KB=1.7ns RAM 32KB=1.7ns RAM 64KB=1.7ns | T1 RAM 128KB=4.8ns RAM 256KB=4.9ns RAM 512KB=5.8ns | T2 RAM 1024KB=15.2ns RAM 2048KB=16.7ns | T3 RAM 4096KB=68.8ns | T4 RAM 8192KB=91.4ns RAM 16384KB=100.6ns RAM 32768KB=105.1ns RAM 65536KB=113.6ns
+
+=== program: /home/shams/acceptance-1/workload   exit code 0   run time 221.4 ms   threads 8 ===
+
+-- what the code did (n/m = not counted in this pass) --
+thread            Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+workload           29.47  2.01 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.08    0.16    0.11 |     n/m     n/m     n/m     n/m
+compute           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+rand-mem           64.00  0.22 |     n/m     n/m     n/m     n/m     n/m     n/m |  124.87  125.05  120.11 |     n/m     n/m     n/m     n/m
+seq-mem           536.87  2.30 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.93    0.34   15.30 |     n/m     n/m     n/m     n/m
+sleeper             0.01  0.15 |     n/m     n/m     n/m     n/m     n/m     n/m |   34.87  104.99   49.81 |     n/m     n/m     n/m     n/m
+shared1           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+shared2           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+shared3           200.00  1.25 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+----
+ALL              1430.35  1.21 |     n/m     n/m     n/m     n/m     n/m     n/m |    5.94    5.73   11.12 |     n/m     n/m     n/m     n/m
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+thread            time ms | COMPUTE~  MEMORY~ FRONT-END  SYSTEM WAITING  UNEXPL. | label
+workload           221.25 |    2.7%     0.1%     0.0%      5.0%   92.2%    0.0%  | WAITING / blocked
+compute             67.09 |   99.4%     0.0%     0.0%      0.3%    0.3%    0.0%  | COMPUTE / waiting on results
+rand-mem           124.29 |   17.6%    82.0%     0.0%      0.3%    0.1%    0.0%  | MEMORY / off-chip
+seq-mem             97.76 |   89.0%    10.5%     0.0%      0.2%    0.3%    0.0%  | COMPUTE / issue
+sleeper            112.55 |    0.0%     0.0%     0.0%      0.4%   99.6%    0.0%  | WAITING / blocked
+shared1            199.01 |   33.5%     0.0%     0.0%      0.1%   66.4%    0.0%  | WAITING / preempted
+shared2            196.98 |   33.9%     0.0%     0.0%      0.1%   66.0%    0.0%  | WAITING / preempted
+shared3            197.30 |   33.8%     0.0%     0.0%      0.1%   66.1%    0.0%  | WAITING / preempted
+----
+ALL               1216.23 |   25.0%    15.6%     0.0%      1.1%   58.3%    0.0%  | WAITING / preempted
+(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)
+
+-- sub-categories (the detail this board can give; share of wall time) --
+thread         |   issue results~ | on-chip~ off-chip~    memory range |  fetch~ mispr.~ | faults~  other~ | preempt blocked  device
+workload       |    1.6%    1.0% |    0.0%     0.1%       0.0..0.1% |     n/m     n/m |    5.0%    0.0% |    3.4%   88.8%     n/m
+compute        |   43.5%   55.9% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.2% |    0.2%    0.1%     n/m
+rand-mem       |    8.0%    9.6% |    0.4%    81.6%     72.4..91.7% |     n/m     n/m |    0.0%    0.3% |    0.1%    0.0%     n/m
+seq-mem        |   80.7%    8.2% |    0.1%    10.4%      2.2..18.7% |     n/m     n/m |    0.0%    0.2% |    0.2%    0.1%     n/m
+sleeper        |    0.0%    0.0% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.4% |    8.4%   91.2%     n/m
+shared1        |   14.7%   18.8% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.1% |   66.4%    0.0%     n/m
+shared2        |   14.8%   19.0% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.1% |   66.0%    0.0%     n/m
+shared3        |   14.8%   19.0% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.1% |   66.1%    0.0%     n/m
+----
+ALL            |   17.2%    7.8% |    0.0%    15.6%      7.8..23.4% |     n/m     n/m |    0.9%    0.1% |   33.7%   24.6%     n/m
+(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)
+(shared caches: each thread's own misses are counted, but the extra misses it suffers because other
+ threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory alone = every miss at its full latency; hidden = the part that certainly
+   cost nothing, because misses overlapped each other or other work --
+thread         |  mem alone   exposed~   hidden>= |  preempted    blocked | forced-sw volunt-sw    faults
+workload       |      0.268      0.153      0.000 |      7.610    196.428 |         0        14      4158
+compute        |      0.018      0.012      0.000 |      0.106      0.099 |         1         2         5
+rand-mem       |    863.710    101.944    749.773 |      0.071      0.040 |         1         2         0
+seq-mem        |     21.424     10.256      3.106 |      0.211      0.081 |         3         2         0
+sleeper        |      0.030      0.003      0.026 |      9.459    102.633 |         0        52         2
+shared1        |      0.010      0.006      0.000 |    132.073      0.011 |        22         2         0
+shared2        |      0.011      0.006      0.000 |    130.070      0.019 |        23         2         0
+shared3        |      0.008      0.006      0.000 |    130.316      0.023 |        25         2         0
+----
+ALL            |    916.731    190.103    631.926 |    409.916    299.333 |        75        78      4165
+
+quality:  8 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+saved /home/shams/acceptance-1/workload5.csv
+(ALL = the threads added up: a program can use several cores at once, so its time can
+ exceed the run time)

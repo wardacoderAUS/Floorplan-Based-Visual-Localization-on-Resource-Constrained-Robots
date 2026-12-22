@@ -98,9 +98,9 @@ def main():
           "Median over the runs, range in brackets. `-`: not measured. WRAPPED: an impossible count.", ""]
     if na != nb and any(k[0] == "compute" or k[1] == "compute" for p in (pa, pb) for part in p.values() for k in part):
         md += ["**The arithmetic differs between the tries.** Per pass, `compute` and `shared1..3` had 3 floating-point operations and 5",
-               "instructions in the first try, and have 2 and 4 now; the checkpoint `compute` had 1 and 3, and has 3 and 5 now. The time of a pass",
-               "should be the same, because it waits for one chain. The share of back-end stalls is not the same: fewer instructions leave more",
-               "stalled cycles. See `pmu_harness/CHANGES.md`, \"The first acceptance run\" and \"The second acceptance run\".", ""]
+               "instructions in the first try, and have 2 and 4 now; the checkpoint `compute` had 1 and 3, and has 3 and 5 now. The time of a",
+               "pass of `compute` is the same, 4.00 cycles, because it waits for one chain; a pass of the checkpoint `compute` takes longer, about 4.4",
+               "instead of 4.0 cycles (Raspberry Pi 5). The share of back-end stalls differs too, so compare these rows by their label, not by numbers. See `pmu_harness/CHANGES.md`, \"The first acceptance run\" and \"The second acceptance run\".", ""]
     for part in sorted(set(pa) & set(pb)):
         A, B = pa[part], pb[part]
         keys = [k for k in A if k in B] + [k for k in A if k not in B] + [k for k in B if k not in A]

@@ -135,7 +135,7 @@ passes, opens the pass asked for with `PMU_PASS`, and prints the board.
 |---|---|
 | `explain(c)` | In cycles: front end; the memory range; then either the measured stalls are divided (`SBE` branch) or the demands share what issue leaves (other branch). Anything it cannot know stays `NM`. |
 | `split_time(row)` | Shares of the wall time: WAITING, SYSTEM, and the result of `explain` scaled to the time in the program's own code. Sections named `device:...` become WAITING / device. |
-| `label_of()` | Largest category and sub-category, and every other within `CLOSE` (6 points) of it, always in the same order; adds `(uncertain)` if, at either end of the memory range, a category that is not named would be the largest. `sub_name()` writes the sub-category. |
+| `label_of()` | Largest category and sub-category, and every other within `CLOSE` (6 points) of it, always in the same order; adds `(uncertain)` if, at either end of the memory range, a category that is not named would be the largest. `sub_name()` writes the sub-category. A detail pass gives `(detail pass)`. |
 | `print_board()`, `print_tables()`, `print_quality()` | The output. `print_quality` also times the busy loop again to see whether the clock has changed. |
 | `thread_rows()`, `report_thread()`, `pmu_report()` | Checkpoints: one row per section, then "who used the core" for `main`. |
 | `csv_header()`, `csv_row()` | The same numbers as CSV. |

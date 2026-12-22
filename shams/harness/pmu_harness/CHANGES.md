@@ -10,8 +10,9 @@ Line numbers: *before* = `archived/harness-first-try/harness/pmu_harness/pmu.c`,
 
 **State.** The current method was checked on recorded and made-up counts (`tests/`), and the Linux counter code on emulated Cortex-A57
 and Cortex-A76 boards (kernels 6.12 and 4.9; the emulator provides cycles and instructions only). On the Raspberry Pi 5 the
-first acceptance run passed 32 of 33 lines and the second 35 of 36. Both times the counts were right; first a test program was wrong
-([below](#the-first-acceptance-run)), then a label was decided by a tie ([below](#the-second-acceptance-run)). **The harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
+acceptance test failed three times by one line, and each time the counts were right: a test program was wrong
+([first run](#the-first-acceptance-run)), a label was decided by a tie ([second](#the-second-acceptance-run)), a check blamed the harness for the
+operating system ([third](#the-third-acceptance-run)). The raw output is in [`../experiments/raspberry-pi-5/acceptance/`](../experiments/raspberry-pi-5/acceptance/). **The harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
 
 ## Overview
 
@@ -29,7 +30,7 @@ first acceptance run passed 32 of 33 lines and the second 35 of 36. Both times t
 | 10 | print 0 for what was not measured | print `n/m` | `print_tables` | `NM` | `tests/`: calibration failed |
 | 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 804 | - |
 | 12 | trust the output | run an acceptance test before any experiment | - | [`../acceptance/`](../acceptance/) | - |
-| 13 | name one cause, however close the second one is | name both when they are within 6 points | - | `label_of` 1214 | `tests/` causes of the same size |
+| 13 | name one cause, however close the second one is | name both when they are within 6 points | - | `label_of` 1215 | `tests/` causes of the same size |
 
 ## 1. Counting a section
 
@@ -177,7 +178,7 @@ per pass. For the comparison of both tries:
 | Per pass | First try | After this correction |
 |---|---|---|
 | `compute`, `shared1..3` | 3 fp operations, 5 instructions, 4.00 cycles (measured) | 4 fp operations, 6 instructions, 4.00 cycles (measured in the second run); later reduced to 2 and 4 |
-| checkpoint `compute` | 1 fp operation, 3 instructions (machine code) | 3 fp operations, 5 instructions (machine code); about 4 cycles (expected) |
+| checkpoint `compute` | 1 fp operation, 3 instructions, 4.00 cycles (measured with this program in the first run) | 3 fp operations, 5 instructions; about 4 cycles were expected, **4.38 to 4.46 measured** in the second and third run |
 
 **Lesson:** a program with a known answer is only known after looking at its machine code.
 
@@ -217,7 +218,7 @@ about 56%. Scaling the busy cycles with the instructions predicted 47%. The meas
 The 50% border itself was not moved.
 
 **Why 6 points.** The value does not come from this case. The acceptance test allows each share to vary by 3 points between runs of the same program, and
-all of these lines passed on the board in both runs. If two shares can each vary by 3 points, their difference can vary by 6. Two causes closer
+all of these lines passed on the board in the first two runs (the third run is discussed below). If two shares can each vary by 3 points, their difference can vary by 6. Two causes closer
 than that could change places in the next run; two causes further apart cannot. The names always appear in the same order, so the label does not depend
 on which one was larger in a run. Any margin has an edge of its own: near 6 points, a second name may come and go between runs, but the first
 stays.
@@ -225,10 +226,78 @@ stays.
 **Prediction for 2 chains (written before the run).** Busy cycles per pass = 0.25 x instructions + 0.5, the line through the two measurements above. For
 4 instructions this gives 1.5 busy cycles of 4, so 62.5% stalled. Two points always fit a line; a third one is available from the first try, whose
 checkpoint `compute` had 3 instructions per pass: 68.3 to 68.4% by the line, 66.6 to 66.9% measured (with counters that took turns, so an estimate).
-The pipeline model gives 75%. All of them lead to the same label.
+The pipeline model gives 75%. All of them lead to the same label. *Outcome: the line was wrong and the model right, see the third run.*
 
 **Limitation, shown by this case.** Shares of cycles say what the core was doing. They do not always say what would make the program faster: with 4 chains
 half of the cycles are *issue*, and removing a quarter of the arithmetic (3 chains) saved no time at all.
+
+## The third acceptance run
+
+Raspberry Pi 5, commit `d3ab4b0`: 38 lines passed, 1 failed, none skipped.
+
+| | |
+|---|---|
+| **Expected** | `seq-mem`: every category within 3 points of wall time over 5 runs |
+| **Measured** | WAITING differed by 4.4 points |
+| **Which one is wrong?** | the check. **The harness reported a real event of the operating system** |
+
+**The event** (run 2 of `workload.c`, [`workload2.txt`](../experiments/raspberry-pi-5/acceptance/commit-d3ab4b0/workload2.txt))
+- `seq-mem` was ready but had no core for 4.68 ms, against 0.15 to 0.78 ms in all other runs of the three tests, and was switched out by force 32
+  times, against 4 to 10 in the other 4 runs (measured).
+- Its running time did not change: 97.65 ms, and 97.57 to 97.65 ms over the 5 runs. As shares of the running time, its categories
+  differ by 0.11 points (measured).
+- `workload.c` has 7 working threads on 4 cores, so the system has to interrupt some of them. Which thread took the core is not known. The three
+  shared threads finished 4.0 ms later than their running times add up to, against -1.7 to +0.8 ms in the other runs. This would fit one time slice
+  of `seq-mem` on their core (inferred, not shown).
+
+**What changed.** The purpose of this line is to test how the harness divides the time a thread runs, not how the system schedules.
+
+| Threads | We used to | Now we |
+|---|---|---|
+| `compute`, `rand-mem`, `seq-mem` | allow 3 points of wall time | allow 3 points of **running** time, and add a line: the running time itself within 2%. Their waiting time is printed, without a limit |
+| `sleeper`, `shared1..3` | allow 3 points of wall time | the same: waiting is what they test |
+
+**This check was changed after it had failed.** That needs a justification stronger than the wish to pass:
+- The limit is still 3 points. What changed is what it is applied to.
+- The old and new numbers of all three runs are printed by [`../acceptance/test_acceptance.py`](../acceptance/test_acceptance.py). The largest spread in running
+  time is 0.96 points (`rand-mem`), the largest difference of the running time 0.42%.
+- The same script puts 12 changes into the saved runs. The 11 faults, such as 4 points of COMPUTE called MEMORY in one run or 2.5 points of
+  running time called WAITING, each fail exactly the line that should fail. Losing the core for 20 ms fails none.
+- **What it no longer covers:** how much these three threads wait. A fault that adds the same amount to their wall time and to WAITING would pass here.
+  `sleeper` and `shared1..3` still check WAITING.
+- Repeating the test until it passes would prove nothing, and `run_linux.sh` runs it before every experiment, so such events would also stop valid ones.
+
+**The predictions, checked**
+
+| | Predicted | Measured (5 runs) |
+|---|---|---|
+| `compute`, 2 chains | 4.00 instructions, 4.00 cycles; stalled 62.5% (straight line) or 75% (pipeline model) | 4.00, 4.00; **74.98 to 74.99%** |
+| `compute-4` | 6.00 instructions, 4.00 cycles, 50.0% | 6.00, 4.00, 50.00% |
+
+The straight line was wrong. Its "third point" had only seemed to confirm it. All measurements of these loops on the board:
+
+| Loop | Instructions | Cycles | Stalled | Busy cycles | Straight line | Pipeline model |
+|---|---:|---:|---:|---:|---:|---:|
+| checkpoint `compute`, first run (1 fp operation) | 3 | 4.00 | 68.75% | 1.25 | 1.25 | - |
+| `compute`, 2 chains | 4 | 4.00 | 74.98% | **1.00** | 1.50 | 1.00 |
+| `compute`, 3 chains | 5 | 4.00 | 56.2% | 1.75 | 1.75 | 2.00 |
+| `compute-4`, 4 chains | 6 | 4.00 | 50.0% | 2.00 | 2.00 | 2.00 |
+| checkpoint `compute`, now (3 fp operations) | 5 | 4.38 to 4.46 | 60 to 61% | 1.75 | - | 1.00 of 4.00 |
+
+Four instructions keep the core busy for *less* time than three. The busy cycles therefore do not follow from the number of instructions alone; how
+the instructions fall into groups when they are issued may matter (hypothesis, not tested). The pipeline model is right for two of the four
+loops it was used for. **Neither replaces a measurement.**
+
+**The margin of 6 points** was derived from the limit of 3 points of wall time, which this run exceeded. It still holds between causes *inside* the running
+time: losing the core makes all of them smaller in the same proportion, and in running time no share moved by more than 0.96 points. It does not
+cover WAITING against another cause: one event like this can move that difference further. In the third run no expected label was near a tie:
+the smallest gap between two categories was 9.3 points (`init`).
+
+**Labels in detail passes.** Passes 2 to 4 do not count what divides the time, yet some rows were labelled, for example `SYSTEM / page faults + other and
+WAITING / preempted + blocked` for shares below 1%. They now say `(detail pass)`. The labels of the experiments were not affected: the acceptance test,
+`analyse_orbslam3.py` and `compare_tries.py` read labels from pass 1 only (checked in the code).
+
+**Also new:** the acceptance test saves the state of the machine and the checksums of the code with its output. The first three runs did not.
 
 ## Still open
 

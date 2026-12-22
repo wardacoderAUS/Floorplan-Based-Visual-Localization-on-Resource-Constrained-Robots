@@ -1,0 +1,10 @@
+thread,section,runs,time_ms,compute_pct,memory_pct,frontend_pct,system_pct,waiting_pct,unexplained_pct,issue_pct,results_pct,onchip_pct,offchip_pct,memory_lo_pct,memory_hi_pct,fetch_pct,mispredict_pct,faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,mem_alone_ms,mem_exposed_ms,mem_hidden_ms,label,pass,scaled,lost,backwards,page_faults,cycles,instructions,L1D-misses,L2-misses,L3-misses,stall-backend,stall-memory,stall-frontend,stall-dependency,active-cycles,mispredicts,fp-ops,simd-ops,data-walks,loads,stores,int-ops,branches,L1I-misses,L2I-misses,instr-walks
+workload,whole-program,1,221.4667,,,0.04,5.33,91.91,,,,,,,,,,4.73,0.60,4.74,87.17,,,,,WAITING / blocked,4,0,0,0,4157,14703836,29466382,,,,,,217071,,,,,,,,,,,4650,,98
+compute,whole-program,1,67.0800,,,0.02,0.29,0.25,,,,,,,,,,0.02,0.27,0.12,0.13,,,,,SYSTEM / page faults + other and WAITING / preempted + blocked,4,0,0,0,5,160048363,160002481,,,,,,39355,,,,,,,,,,,581,,30
+rand-mem,whole-program,1,124.5248,,,0.00,0.31,0.06,,,,,,,,,,0.00,0.31,0.04,0.02,,,,,SYSTEM / page faults + other and WAITING / preempted + blocked,4,0,0,0,0,297614249,64001176,,,,,,9030,,,,,,,,,,,451,,29
+seq-mem,whole-program,1,97.9882,,,0.01,0.27,0.42,,,,,,,,,,0.00,0.27,0.34,0.07,,,,,SYSTEM / page faults + other and WAITING / preempted + blocked,4,0,0,0,0,233449576,536872099,,,,,,17044,,,,,,,,,,,425,,27
+sleeper,whole-program,1,113.8513,,,0.02,0.43,99.54,,,,,,,,,,0.00,0.42,9.41,90.13,,,,,WAITING / blocked,4,0,0,0,2,78048,7629,,,,,,62393,,,,,,,,,,,1107,,34
+shared1,whole-program,1,195.7617,,,0.00,0.08,65.84,,,,,,,,,,0.00,0.08,65.83,0.02,,,,,WAITING / preempted,4,0,0,0,0,160020476,160001918,,,,,,10596,,,,,,,,,,,557,,5
+shared2,whole-program,1,201.0762,,,0.00,0.09,66.74,,,,,,,,,,0.00,0.09,66.73,0.00,,,,,WAITING / preempted,4,0,0,0,0,160008982,160001199,,,,,,5365,,,,,,,,,,,148,,0
+shared3,whole-program,1,193.0917,,,0.00,0.10,65.35,,,,,,,,,,0.00,0.10,65.35,0.00,,,,,WAITING / preempted,4,0,0,0,0,160013864,160001199,,,,,,11035,,,,,,,,,,,343,,14
+ALL,whole-program,1,1214.8405,,,0.01,1.12,58.18,,,,,,,,,,0.86,0.26,33.83,24.36,,,,,WAITING / preempted,4,0,0,0,4164,1185937394,1270354083,,,,,,371889,,,,,,,,,,,8262,,237

@@ -367,7 +367,7 @@ static void sleeper(void) {
 A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, among them random branches for the front end, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around the first use of a new 64\,MB table (expected: SYSTEM\,/\,page faults), an arithmetic phase and a lookup called thirty times.
 
 \subsection{Acceptance test}
-Before any experiment on a board, a script runs these programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label, with no second cause beside it, in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
+Before any experiment on a board, a script runs these programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label, with no second cause beside it, in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs, as shares of the running time for the threads that should run all the time, whose running time must also agree within 2\%, and of the wall time for the others. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
 
 
 \section{Preliminary test}\label{sec:prelim}
@@ -582,11 +582,13 @@ Two of our expectations were also wrong. The section that fills a new table spen
 ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes at every start; the front-end counters of the corrected version and runs without address randomisation will test this.
 
 \subsection{State of the corrected version}\label{sec:state}
-The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. 
+The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only.
 
 On the Raspberry Pi~5 the first acceptance run passed 32 of 33 checks. The remaining one expected 160 million floating-point operations in \code{compute} and measured 120 million. The harness was right: the compiler had removed one of the four chains, which started at 1 and never changed. The test programs were corrected, and the test now also checks their machine code.
 
-The second run passed 35 of 36 checks. With all four chains, \code{compute} was labelled issue instead of waiting on results. Table~\ref{tab:tie} shows why: the core was stalled in exactly half of the cycles. The fourth chain added an instruction to each pass but no time, so the wait for the previous result still sets the pace. The counts were right, but a tie decided the label. The border was not moved. \code{compute} now has two chains, for which we expect about 62.5\% stalled cycles, and labels name both causes when they are close. The test has to be repeated on the board, so no corrected results are given.
+The second run passed 35 of 36 checks. With all four chains, \code{compute} was labelled issue instead of waiting on results. Table~\ref{tab:tie} shows why: the core was stalled in exactly half of the cycles. The fourth chain added an instruction to each pass but no time, so the wait for the previous result still sets the pace. The counts were right, but a tie decided the label. The border was not moved. \code{compute} now has two chains, and labels name both causes when they are close. Two chains were then measured: the core was stalled in 75.0\% of the cycles, and the label was the expected one. We had predicted 62.5\% from a straight line through the values for three and four chains, which was wrong; the stalled cycles do not follow from the number of instructions alone.
+
+The third run passed 38 of 39 checks. In one of five runs the operating system took the core away from \code{seq-mem} for 4.7\,ms, so its waiting share differed by 4.4 points. Its running time did not change, and the shares of its running time differed by 0.11 points: the harness had reported a real event, and the check had blamed it for the scheduler. For threads that should run all the time, the limit of 3 points now applies to shares of the running time, and the running time itself must agree within 2\%. Because this check was changed after it had failed, the test itself is tested: faults put into the saved runs must fail the right line. The acceptance test has to be repeated on the board, so no corrected results are given.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -595,6 +597,7 @@ The second run passed 35 of 36 checks. With all four chains, \code{compute} was 
 \begin{tabularx}{\columnwidth}{|L|L|L|L|}
 \hline
 \textbf{Chains} & \textbf{Instructions per pass} & \textbf{Cycles per pass} & \textbf{Back-end stalls} \\ \hline
+2 & 4.00 & 4.00 & 75.0\% \\ \hline
 3 & 5.00 & 4.00 & 56.2\% \\ \hline
 4 & 6.00 & 4.00 & 50.0\% \\ \hline
 \end{tabularx}
@@ -615,7 +618,7 @@ Comparing the category tables across boards tests the central claim: that one un
 \section{Limitations}
 \begin{itemize}
   \item \textbf{Shared hardware.} Not every counter describes one thread. Per-thread counters on Linux (cycles, instructions, the core's own cache refills and stall cycles) are saved and restored with the thread, and private caches (L1, and L2 on the Cortex-A76) serve only the running thread, so these values are measured per thread. A cache shared by several cores (L3 on the Raspberry Pi~5, L2 on the Jetson Nano) is different: a thread's own misses in it are counted, but how many of them were caused by other threads evicting its data cannot be separated. On the ESP32-P4 and GAP9 the counters belong to the whole core. Values that depend on shared resources are therefore reported as shared, and any per-thread value derived from them (for example from the thread's memory time or L1 misses) is an estimate, never a measured fact. The harness reads the cache sharing from the operating system and names shared levels in its output. Isolating threads with locks was rejected: it slows the program, changes the behaviour being measured, and most boards give no control over shared hardware.
-  \item \textbf{A cause is not a cure.} Shares of cycles show what the core was doing, not always what would make the program faster. The four-chain loop of Table~\ref{tab:tie} issues instructions in half of its cycles, yet removing a quarter of its arithmetic saves no time.
+  \item \textbf{A cause is not a cure.} Shares of cycles show what the core was doing, not always what would make the program faster. The four-chain loop of Table~\ref{tab:tie} issues instructions in half of its cycles, yet removing half of its arithmetic saves no time.
   \item \textbf{Checkpoint cost.} Each checkpoint makes four system calls on Linux; sections of only a few microseconds should be grouped into larger ones.
   \item \textbf{Several runs for all details.} The instruction mix and front-end details come from further runs of the program, not from the run whose time is divided.
   \item \textbf{Memory is an estimate on most cores.} Only cores with a separate memory-stall event measure it. Elsewhere it is a range, which is wide when a program mixes dependent and independent misses.
@@ -630,7 +633,8 @@ Comparing the category tables across boards tests the central claim: that one un
 \section{Conclusion}
 We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its categories are the same on every board, and it states for each value whether it is measured, estimated or unknown. Checkpoints extend the same explanation to any part of a program. A preliminary test on a laptop and a first try on the Raspberry Pi~5 confirmed the thread discovery, the scheduling categories and the memory latencies. The first try also showed that complete-looking tables can be wrong: its division of the running time failed on programs with known behaviour. The corrected method follows from that analysis. The next steps are to pass the acceptance test on the Raspberry Pi~5, to repeat the test programs and ORB-SLAM3 there, and to continue with the Jetson Nano, the ESP32-P4 and the GAP9.
 
-\begin{thebibliography}{99}\small
+\begin{thebibliography}{99}\footnotesize
+\setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}\setlength{\parskip}{0pt}
 \bibitem{lmbench} L.~McVoy and C.~Staelin, ``lmbench: Portable tools for performance analysis,'' in \emph{Proc. USENIX Annual Technical Conference}, 1996.
 \bibitem{perfman} Linux man-pages project, ``\code{perf\_event\_open}(2) --- set up performance monitoring.''
 \bibitem{papi} P.~J.~Mucci, S.~Browne, C.~Deane, and G.~Ho, ``PAPI: A portable interface to hardware performance counters,'' in \emph{Proc. Department of Defense HPCMP Users Group Conference}, 1999.

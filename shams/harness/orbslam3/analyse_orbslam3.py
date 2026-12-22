@@ -81,6 +81,8 @@ def causes(r):
 
 def label_of(r):
     """the label of a row of shares, by the same rule as label_of() in pmu.c"""
+    if (r.get("pass") or 1) > 1:                   # the time is divided in pass 1 only
+        return "(detail pass)"
     named, parts = causes(r), []
     if not named:
         return "n/m"
@@ -122,6 +124,7 @@ def combine(rows):
         else:
             out[k] = sum(vals)
     out["time_ms"] = t
+    out["pass"] = rows[0].get("pass")
     out["label"] = label_of(out)
     return out
 

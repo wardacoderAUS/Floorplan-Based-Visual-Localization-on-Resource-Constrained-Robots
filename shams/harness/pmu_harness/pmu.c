@@ -1210,14 +1210,15 @@ static void sub_name(char *out, size_t n, double a, const char *an, double b, co
     if (both) { add_text(out, n, " + "); add_text(out, n, bn); }
 }
 /* "CATEGORY / sub-category". Close sub-categories: "COMPUTE / waiting on results + issue"; close
- * categories: "COMPUTE / issue and MEMORY / off-chip", always in the order of the table.       */
+ * categories: "COMPUTE / issue and MEMORY / off-chip", always in the order of the table.
+ * A detail pass does not count what divides the time, so it gives no label.                     */
 static void label_of(const split_t *r, char *out, size_t n) {
-    int b = biggest(r->cat), detail = r->e.counted == 2, named[NCAT] = {0}, first = 1;
+    int b = biggest(r->cat), named[NCAT] = {0}, first = 1;
     out[0] = 0;
     if (b < 0) { add_text(out, n, "n/m"); return; }
-    if (detail && b != C_WAITING && b != C_SYSTEM) { add_text(out, n, "(detail pass)"); return; }
+    if (r->e.counted == 2) { add_text(out, n, "(detail pass)"); return; }
     for (int i = 0; i < NCAT; i++) {
-        if (isnan(r->cat[i]) || r->cat[b] - r->cat[i] > CLOSE || (detail && i != C_WAITING && i != C_SYSTEM)) continue;
+        if (isnan(r->cat[i]) || r->cat[b] - r->cat[i] > CLOSE) continue;
         if (!first) add_text(out, n, " and ");
         first = 0; named[i] = 1;
         if (i == C_UNEXPL && !r->e.counted) { add_text(out, n, "RUNNING (no counters)"); continue; }

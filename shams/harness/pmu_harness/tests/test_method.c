@@ -125,6 +125,18 @@ static void close_shares(void) {
     CHECK(!strcmp(a, "COMPUTE / issue and WAITING / blocked") && !strcmp(a, b), "51/49 and 49/51: the same label", "%s", a);
 }
 
+static void detail_pass(void) {
+    printf("\n-- a detail pass does not divide the time, so it gives no label --\n");
+    static const int k[] = { FOP, VOP, BMP, LD, ST, IOP };       /* as measured in the third acceptance run, pass 2 */
+    pass = 2; use(k, 6); works[CYC] = 1; can_system = have_cpu_clock = 1; ns_per_cycle = 1 / 2.396;
+    double C = 160.04e6, ms = C * ns_per_cycle / 1e6;
+    row_t r = row("compute", ms * 1.0045, ms * 1.0027, ms * 0.001, C, 160e6, 0, 0, 0, 0, 0);
+    CHECK(!strcmp(label(r), "(detail pass)"), "SYSTEM 0.3% and WAITING 0.2% are not called the causes", "%s", label(r));
+    r = row("shared1", 3 * ms, ms, 2 * ms, C, 160e6, 0, 0, 0, 0, 0);
+    CHECK(!strcmp(label(r), "(detail pass)"), "the same for a thread that mostly waits", "%s", label(r));
+    pass = 1;
+}
+
 static void others(void) {
     printf("\n-- boards with other counters (made-up counts) --\n");
     /* no stall counters, no 3rd level: Cortex-A57 (Jetson Nano) */
@@ -154,7 +166,7 @@ static void others(void) {
 }
 
 int main(void) {
-    windows(); prices(); pi5(); close_shares(); others();
+    windows(); prices(); pi5(); close_shares(); detail_pass(); others();
     printf("\n%s (%d failed)\n", bad ? "FAIL" : "PASS", bad);
     return bad != 0;
 }

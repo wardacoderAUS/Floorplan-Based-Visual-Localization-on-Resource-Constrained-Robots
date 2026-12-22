@@ -101,5 +101,5 @@ advance; a result is correct when:
 | `shared1..3` | WAITING / preempted, about 2/3 each |
 
 A label that names two causes means that they are within 6 points of each other: too close to order. The shares of
-the runs agree within 3 points. The acceptance test checks this. Any difference should be
+the runs agree within 3 points: of running time for `compute`, `rand-mem` and `seq-mem`, of wall time for the others. The acceptance test checks this. Any difference should be
 explained in the experiment's README.

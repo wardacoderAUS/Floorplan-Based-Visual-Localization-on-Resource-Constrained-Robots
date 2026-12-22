@@ -1,0 +1,57 @@
+-- test programs: the compiler kept all the arithmetic --
+PASS  workload.c compute(): 4 fp multiplies per pass                 4 in the machine code
+PASS  demo.c arithmetic(): 4 fp multiplies per pass                  4 in the machine code
+PASS  checkpoints_example.c: 3 fp multiplies per pass                3 in the machine code
+
+running (output in /home/shams/acceptance-2) ...
+
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+
+-- counting --
+PASS  the board gives cycles                                         yes
+PASS  no negative or wrapped count in 13 runs                        0 wrong values, 0 backwards
+PASS  no counter had to take turns                                   0 windows scaled, 0 lost
+PASS  the clock stays within 2% during a run                         largest change 0.1%
+
+-- prices --
+PASS  memory prices found in all 10 runs                             10 of 10
+PASS  prices positive and in order (nearer is cheaper)               8 / 34 / 268 cycles
+PASS  level 2 price stable within 10% (or 1 cycle)                   7.5..7.5 cycles
+PASS  level 3 price stable within 10% (or 1 cycle)                   34.1..36.0 cycles
+PASS  level 4 price stable within 10% (or 1 cycle)                   268.1..268.2 cycles
+PASS  peak speed the same for -O2 and -O3 -march=native builds       3.33..3.33 and 3.33..3.33 instr./cycle
+
+-- known answers (every run must agree) --
+FAIL  compute -> COMPUTE / waiting on results                        COMPUTE / issue
+PASS  rand-mem -> MEMORY                                             MEMORY / off-chip
+PASS  sleeper -> WAITING / blocked                                   WAITING / blocked
+PASS  shared1 -> WAITING / preempted                                 WAITING / preempted
+PASS  shared2 -> WAITING / preempted                                 WAITING / preempted
+PASS  shared3 -> WAITING / preempted                                 WAITING / preempted
+PASS  checkpoint compute -> COMPUTE / waiting on results             COMPUTE / waiting on results
+PASS  checkpoint lookup -> MEMORY                                    MEMORY / off-chip
+PASS  checkpoint init -> SYSTEM / page faults                        SYSTEM / page faults
+      init: 4097 page faults for 64 MB = 16 KB per fault (page size 16 KB; more per fault: large pages in use)
+PASS  random branches: FRONT-END high (>= 20%), and not for compute  24.54% against 0.02%
+
+-- counts --
+PASS  rand-mem: L1 misses within 2% of 8 M reads                     7.992..7.992 M
+      misses, M (L1 / L2 / L3): rand-mem 7.99 / 8.00 / 7.67   seq-mem 0.50 / 0.19 / 8.16
+      (seq-mem with far more L3 than L2 misses: the extra lines were fetched ahead by the prefetcher)
+PASS  compute: 160 M fp operations (320 M if not fused)              160 M
+
+-- repeatability over 5 runs (points of wall time) --
+PASS  compute: every category within 3 points                        largest: compute 0.1
+PASS  rand-mem: every category within 3 points                       largest: memory 0.9
+PASS  seq-mem: every category within 3 points                        largest: waiting 0.2
+PASS  sleeper: every category within 3 points                        largest: waiting 0.1
+PASS  shared1: every category within 3 points                        largest: waiting 1.1
+PASS  shared2: every category within 3 points                        largest: waiting 0.9
+PASS  shared3: every category within 3 points                        largest: waiting 0.4
+PASS  checkpoint compute: every category within 3 points             largest: compute 0.1
+PASS  checkpoint lookup: every category within 3 points              largest: memory 0.8
+PASS  checkpoint init: every category within 5 points                largest: system 2.1
+PASS  the categories add up to 100% (+-1) in every row               100.0..100.0%
+
+RESULT: FAIL   (35 passed, 1 failed, 0 skipped)
