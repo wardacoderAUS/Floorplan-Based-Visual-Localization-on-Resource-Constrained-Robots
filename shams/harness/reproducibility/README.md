@@ -100,5 +100,6 @@ advance; a result is correct when:
 | `sleeper`, main | WAITING / blocked |
 | `shared1..3` | WAITING / preempted, about 2/3 each |
 
-and the shares of the runs agree within 3 points. The acceptance test checks this. Any difference should be
+A label that names two causes means that they are within 6 points of each other: too close to order. The shares of
+the runs agree within 3 points. The acceptance test checks this. Any difference should be
 explained in the experiment's README.

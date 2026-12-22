@@ -9,9 +9,9 @@ static volatile uint64_t sink;
 static uint32_t *buf; static size_t words;
 
 static void wait_2ms(void)   { pmu_sleep_us(2000); }
-static void arithmetic(void) { float a = 5, b = 2, c = 3, d = 4;    /* not 1: see compute() in workload.c */
-    for (int i = 0; i < 200000; i++) { a = a * 0.9999f + 1e-4f; b = b * 0.9999f + 1e-4f; c = c * 0.9999f + 1e-4f; d = d * 0.9999f + 1e-4f; }
-    sink = (uint64_t)(a + b + c + d); }
+static void arithmetic(void) { float a = 5, b = 2;    /* not 1: see compute() in workload.c */
+    for (int i = 0; i < 200000; i++) { a = a * 0.9999f + 1e-4f; b = b * 0.9999f + 1e-4f; }
+    sink = (uint64_t)(a + b); }
 static void read_in_order(void) { uint32_t s = 0;
     for (size_t i = 0; i < words; i++) s += buf[i];
     sink = s; }

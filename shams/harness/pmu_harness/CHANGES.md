@@ -10,8 +10,8 @@ Line numbers: *before* = `archived/harness-first-try/harness/pmu_harness/pmu.c`,
 
 **State.** The current method was checked on recorded and made-up counts (`tests/`), and the Linux counter code on emulated Cortex-A57
 and Cortex-A76 boards (kernels 6.12 and 4.9; the emulator provides cycles and instructions only). On the Raspberry Pi 5 the
-first acceptance run passed 32 of 33 lines; the error was in a test program, not in the harness ([below](#the-first-acceptance-run)). **The
-harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
+first acceptance run passed 32 of 33 lines and the second 35 of 36. Both times the counts were right; first a test program was wrong
+([below](#the-first-acceptance-run)), then a label was decided by a tie ([below](#the-second-acceptance-run)). **The harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
 
 ## Overview
 
@@ -29,6 +29,7 @@ harness counts as confirmed on that board only when the repeated test passes** (
 | 10 | print 0 for what was not measured | print `n/m` | `print_tables` | `NM` | `tests/`: calibration failed |
 | 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 804 | - |
 | 12 | trust the output | run an acceptance test before any experiment | - | [`../acceptance/`](../acceptance/) | - |
+| 13 | name one cause, however close the second one is | name both when they are within 6 points | - | `label_of` 1214 | `tests/` causes of the same size |
 
 ## 1. Counting a section
 
@@ -133,7 +134,7 @@ missed level 1); the extra lines only raise the upper end of the MEMORY range.
 ## What did not change
 
 Finding threads (`ptrace`), running / preempted / blocked, checkpoints and their API, the pointer chase, ORB-SLAM3's 16 sections, the dataset and
-the way accuracy is computed. These results of the first try can be compared directly. The test programs are the same except for one chain of
+the way accuracy is computed. These results of the first try can be compared directly. The test programs are the same except for their
 arithmetic, explained next.
 
 ## The first acceptance run
@@ -173,17 +174,63 @@ The expected value was not changed to 120 M, because the program would then depe
 **Effect on the results of the first try: none on its conclusions.** `compute` still has no memory access and still waits for arithmetic, 4.00 cycles
 per pass. For the comparison of both tries:
 
-| Per pass | First try | Now |
+| Per pass | First try | After this correction |
 |---|---|---|
-| `compute`, `shared1..3` | 3 fp operations, 5 instructions, 4.00 cycles (measured) | 4 fp operations, 6 instructions (machine code); about 4 cycles (expected) |
+| `compute`, `shared1..3` | 3 fp operations, 5 instructions, 4.00 cycles (measured) | 4 fp operations, 6 instructions, 4.00 cycles (measured in the second run); later reduced to 2 and 4 |
 | checkpoint `compute` | 1 fp operation, 3 instructions (machine code) | 3 fp operations, 5 instructions (machine code); about 4 cycles (expected) |
 
 **Lesson:** a program with a known answer is only known after looking at its machine code.
 
-## Still open
+## The second acceptance run
 
-- **The label of `compute` may be close to the border.** It is *waiting on results* while the back-end stalls are more than half of the cycles; the
-  first try measured 56.2% with three chains. What to expect with four is in [`../acceptance/README.md`](../acceptance/README.md).
+Raspberry Pi 5, commit `2c54a64`: 35 lines passed, 1 failed, none skipped. `compute` now counts 160 M floating-point operations, as expected.
+
+| | |
+|---|---|
+| **Expected** | `compute`: COMPUTE / waiting on results |
+| **Measured** | COMPUTE / issue, in all 5 runs |
+| **Which one is wrong?** | the counts are right; **the label was decided by a tie** |
+
+| `compute`, 40 M passes, 5 runs each | instructions per pass | cycles per pass | back-end stalls |
+|---|---:|---:|---:|
+| `2541d6d`, 3 chains in the machine code | 5.00 | 4.00 | 56.2% (90,003,749 to 90,010,540 of about 160.04 M cycles) |
+| `2c54a64`, 4 chains | 6.00 | 4.00 | 50.0% (80,004,872 to 80,014,250 of about 160.04 M cycles) |
+
+**The prediction, checked.** Two estimates were written down before the run, and neither was right. The pipeline model predicted no change, so still
+about 56%. Scaling the busy cycles with the instructions predicted 47%. The measurement lies between them.
+
+**What it means**
+- One more instruction per pass added 0.25 busy cycles, removed 0.25 stalled cycles, and cost no time. If issuing instructions limited this program,
+  20% more of them would have made it slower. The limit is still the 4-cycle wait of each chain for its previous result (inferred from both runs).
+- *Issue* and *waiting on results* had the same share. The label compared them and took the larger one, although they differed by less than 0.01% of
+  the cycles.
+
+**What changed**
+
+| | We used to | Now we |
+|---|---|---|
+| Test program | 4 chains in `compute`, `shared1..3` and `demo.c`: two causes of the same size | 2 chains: one clear cause. The 4 chains are kept in [`border_case.c`](border_case.c), whose counts and cycles are checked, and whose label is only printed |
+| Label | name the largest cause, always | name every cause within 6 points of the largest: `COMPUTE / waiting on results + issue`, or `COMPUTE / issue and MEMORY / off-chip` |
+| `../orbslam3/analyse_orbslam3.py` | took the label most runs had | applies the same rule to the medians, and says how many runs agree if not all do |
+| Acceptance test | accepted a label by its beginning | a label with two causes does not pass where one is expected; 4 chains must take the same cycles as 2 |
+
+The 50% border itself was not moved.
+
+**Why 6 points.** The value does not come from this case. The acceptance test allows each share to vary by 3 points between runs of the same program, and
+all of these lines passed on the board in both runs. If two shares can each vary by 3 points, their difference can vary by 6. Two causes closer
+than that could change places in the next run; two causes further apart cannot. The names always appear in the same order, so the label does not depend
+on which one was larger in a run. Any margin has an edge of its own: near 6 points, a second name may come and go between runs, but the first
+stays.
+
+**Prediction for 2 chains (written before the run).** Busy cycles per pass = 0.25 x instructions + 0.5, the line through the two measurements above. For
+4 instructions this gives 1.5 busy cycles of 4, so 62.5% stalled. Two points always fit a line; a third one is available from the first try, whose
+checkpoint `compute` had 3 instructions per pass: 68.3 to 68.4% by the line, 66.6 to 66.9% measured (with counters that took turns, so an estimate).
+The pipeline model gives 75%. All of them lead to the same label.
+
+**Limitation, shown by this case.** Shares of cycles say what the core was doing. They do not always say what would make the program faster: with 4 chains
+half of the cycles are *issue*, and removing a quarter of the arithmetic (3 chains) saved no time at all.
+
+## Still open
 
 - **`orb-extract` has two speeds**, 14.5 or 12.4 ms, fixed for a whole run, with the same instructions and fewer back-end stalls in the slow runs.
   Hypothesis: placement of code and data in memory. Test: FRONT-END in pass 1, instruction-cache and page-walk counts in the detail passes, and

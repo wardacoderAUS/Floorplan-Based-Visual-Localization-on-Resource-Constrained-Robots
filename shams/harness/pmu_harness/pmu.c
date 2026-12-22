@@ -1198,23 +1198,43 @@ static int biggest(const double *cat) {
     int b = -1; for (int i = 0; i < NCAT; i++) if (!isnan(cat[i]) && (b < 0 || cat[i] > cat[b])) b = i;
     return b;
 }
-static void label_of(const split_t *r, char *out, size_t n) {    /* "CATEGORY / sub-category" */
-    int b = biggest(r->cat); const char *sub = "", *mark = "";
-    if (r->e.counted == 2 && b != C_WAITING && b != C_SYSTEM) { snprintf(out, n, "(detail pass)"); return; }
-    if (b < 0) { snprintf(out, n, "n/m"); return; }
-    if (b == C_COMPUTE) sub = r->res > r->issue ? " / waiting on results" : " / issue";
-    if (b == C_MEMORY && !isnan(r->far)) sub = r->far > r->near ? " / off-chip" : " / on-chip";
-    if (b == C_FRONT && !isnan(r->mis)) sub = r->mis > r->fetch ? " / mispredicts" : " / instruction fetch";
-    if (b == C_SYSTEM && !isnan(r->faults)) sub = r->faults > r->sysother ? " / page faults" : " / other";
-    if (b == C_WAITING) sub = r->device > 0 ? " / device" : isnan(r->preempt) ? "" : r->preempt > r->blocked ? " / preempted" : " / blocked";
-    if (b == C_UNEXPL && !r->e.counted) { snprintf(out, n, "RUNNING (no counters)"); return; }
-    if (!isnan(r->cat[C_MEMORY]) && !isnan(r->lo) && !isnan(r->res)) {   /* would either end of the range change it? */
+/* Two shares closer than this are not told apart: the label names both. A share may vary by 3 points
+ * between runs of the same program (the limit of the acceptance test), so the difference of two
+ * shares may vary by 6, and the order of two shares closer than that could change with the run. */
+#define CLOSE 0.06
+static void add_text(char *out, size_t n, const char *s) { size_t l = strlen(out); if (l < n) snprintf(out + l, n - l, "%s", s); }
+static void sub_name(char *out, size_t n, double a, const char *an, double b, const char *bn) {
+    if (isnan(a) && isnan(b)) return;
+    int both = !isnan(a) && !isnan(b) && fabs(a - b) <= CLOSE;
+    add_text(out, n, " / "); add_text(out, n, both || isnan(b) || a > b ? an : bn);
+    if (both) { add_text(out, n, " + "); add_text(out, n, bn); }
+}
+/* "CATEGORY / sub-category". Close sub-categories: "COMPUTE / waiting on results + issue"; close
+ * categories: "COMPUTE / issue and MEMORY / off-chip", always in the order of the table.       */
+static void label_of(const split_t *r, char *out, size_t n) {
+    int b = biggest(r->cat), detail = r->e.counted == 2, named[NCAT] = {0}, first = 1;
+    out[0] = 0;
+    if (b < 0) { add_text(out, n, "n/m"); return; }
+    if (detail && b != C_WAITING && b != C_SYSTEM) { add_text(out, n, "(detail pass)"); return; }
+    for (int i = 0; i < NCAT; i++) {
+        if (isnan(r->cat[i]) || r->cat[b] - r->cat[i] > CLOSE || (detail && i != C_WAITING && i != C_SYSTEM)) continue;
+        if (!first) add_text(out, n, " and ");
+        first = 0; named[i] = 1;
+        if (i == C_UNEXPL && !r->e.counted) { add_text(out, n, "RUNNING (no counters)"); continue; }
+        add_text(out, n, catname[i]);
+        if (i == C_COMPUTE) sub_name(out, n, r->res, "waiting on results", r->issue, "issue");
+        if (i == C_MEMORY) sub_name(out, n, r->far, "off-chip", r->near, "on-chip");
+        if (i == C_FRONT) sub_name(out, n, r->mis, "mispredicts", r->fetch, "instruction fetch");
+        if (i == C_SYSTEM) sub_name(out, n, r->faults, "page faults", r->sysother, "other");
+        if (i == C_WAITING && r->device > 0) sub_name(out, n, r->device, "device", r->preempt, "preempted");
+        else if (i == C_WAITING) sub_name(out, n, r->preempt, "preempted", r->blocked, "blocked");
+    }
+    if (!isnan(r->cat[C_MEMORY]) && !isnan(r->lo) && !isnan(r->res)) {   /* at either end of the range, is the largest one named? */
         double c[2][NCAT]; memcpy(c[0], r->cat, sizeof c[0]); memcpy(c[1], r->cat, sizeof c[1]);
         c[0][C_COMPUTE] += c[0][C_MEMORY] - r->lo; c[0][C_MEMORY] = r->lo;
         c[1][C_COMPUTE] += c[1][C_MEMORY] - r->hi; c[1][C_MEMORY] = r->hi;
-        if (biggest(c[0]) != b || biggest(c[1]) != b) mark = " (uncertain)";
+        if (!named[biggest(c[0])] || !named[biggest(c[1])]) add_text(out, n, " (uncertain)");
     }
-    snprintf(out, n, "%s%s%s", catname[b], sub, mark);
 }
 static void pct(double v) { if (!isnan(v)) printf(" %6.1f%%", 100 * v); else printf("     n/m"); }
 static void num(double v, int ok) { if (ok && !isnan(v)) printf(" %7.2f", v); else printf("     n/m"); }
@@ -1222,7 +1242,7 @@ static double hidden_cyc(const expl_t *e) { return pos(e->alone_cyc - e->hi); } 
 
 /* the tables, for any list of rows (sections of one thread, or threads of a program) */
 static void print_tables(const char *what, row_t *rows, int n, int total_row) {
-    char lab[64]; int full = 0;
+    char lab[256]; int full = 0;
     if (on[CYC]) {
         printf("\n-- what the code did (n/m = not counted in this pass) --\n");
         printf("%-14s %9s %5s | %7s %7s %7s %7s %7s %7s | %7s %7s %7s | %7s %7s %7s %7s\n", what, "Minstr", "IPC", "loads", "stores",
@@ -1335,7 +1355,7 @@ static void csv_header(FILE *f) {
 }
 static void cell(FILE *f, double v, double times, int digits) { if (isnan(v)) fprintf(f, ","); else fprintf(f, ",%.*f", digits, v * times); }
 static void csv_row(FILE *f, const char *thread, const row_t *w) {
-    split_t r = split_time(w); char lab[64]; label_of(&r, lab, sizeof lab);
+    split_t r = split_time(w); char lab[256]; label_of(&r, lab, sizeof lab);
     double tau = ns_per_cycle / 1e6;
     fprintf(f, "%s,%s,%.0f,%.4f", thread, w->name, w->runs, w->wall / 1e6);
     for (int c = 0; c < NCAT; c++) cell(f, r.cat[c], 100, 2);

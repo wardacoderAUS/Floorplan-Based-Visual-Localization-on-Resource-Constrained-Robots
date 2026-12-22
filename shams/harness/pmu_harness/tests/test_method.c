@@ -7,11 +7,11 @@
 
 static int bad;
 static void check(int ok, const char *what, const char *got) { printf("%s  %-66s %s\n", ok ? "PASS" : "FAIL", what, got); bad += !ok; }
-static char g[160];
+static char g[300];
 #define CHECK(ok, what, ...) do { snprintf(g, sizeof g, __VA_ARGS__); check(ok, what, g); } while (0)
 
 static void use(const int *k, int n) { memset(on, 0, sizeof on); on[CYC] = 1; for (int i = 0; i < n; i++) on[k[i]] = 1; }
-static const char *label(row_t r) { static char l[64]; split_t s = split_time(&r); label_of(&s, l, sizeof l); return l; }
+static const char *label(row_t r) { static char l[256]; split_t s = split_time(&r); label_of(&s, l, sizeof l); return l; }
 static double total(row_t r) { split_t s = split_time(&r); double t = 0; for (int i = 0; i < NCAT; i++) if (!isnan(s.cat[i])) t += s.cat[i]; return t; }
 /* a row from counts: ms of wall time, of which `run` ms on a core */
 static row_t row(const char *name, double wall, double run, double delay, double cyc, double ins, double m1, double m2, double m3, double sbe, double sfe) {
@@ -103,6 +103,28 @@ static void pi5(void) {
     price_ok = 1;
 }
 
+static void close_shares(void) {
+    printf("\n-- causes of the same size --\n");
+    static const int k[] = { M1, M2, M3, SBE, SFE, INS };
+    use(k, 6); works[CYC] = 1; can_system = have_cpu_clock = 1; price_ok = 1; nlev = 3; ns_per_cycle = 1 / 2.396;
+    /* 4 chains on the Raspberry Pi 5, second acceptance run: least and most back-end stalls of the 5 runs */
+    double C = 160.04e6, ms = C * ns_per_cycle / 1e6, stalls[] = { 80004872, 80014250 };
+    for (int i = 0; i < 2; i++) {
+        row_t r = row("compute-4", ms, ms, 0, C, 240e6, 0, 0, 0, stalls[i], 0);
+        CHECK(!strcmp(label(r), "COMPUTE / waiting on results + issue"), "4 chains, measured: both are named", "%s", label(r));
+    }
+    row_t r = row("compute", ms, ms, 0, C, 160e6, 0, 0, 0, 0.625 * C, 0);
+    CHECK(!strcmp(label(r), "COMPUTE / waiting on results"), "2 chains, predicted: one is named", "%s", label(r));
+    r = row("x", ms, ms, 0, C, 0, 0, 0, 0, 0.529 * C, 0);
+    CHECK(strstr(label(r), " + ") != NULL, "5.8 points apart: both", "%s", label(r));
+    r = row("x", ms, ms, 0, C, 0, 0, 0, 0, 0.531 * C, 0);
+    CHECK(strstr(label(r), " + ") == NULL, "6.2 points apart: one", "%s", label(r));
+    char a[256], b[256];                                         /* two categories: the order does not depend on the run */
+    snprintf(a, sizeof a, "%s", label(row("x", 100, 51, 0, 51e6 * 2.396, 0, 0, 0, 0, 0, 0)));
+    snprintf(b, sizeof b, "%s", label(row("x", 100, 49, 0, 49e6 * 2.396, 0, 0, 0, 0, 0, 0)));
+    CHECK(!strcmp(a, "COMPUTE / issue and WAITING / blocked") && !strcmp(a, b), "51/49 and 49/51: the same label", "%s", a);
+}
+
 static void others(void) {
     printf("\n-- boards with other counters (made-up counts) --\n");
     /* no stall counters, no 3rd level: Cortex-A57 (Jetson Nano) */
@@ -132,7 +154,7 @@ static void others(void) {
 }
 
 int main(void) {
-    windows(); prices(); pi5(); others();
+    windows(); prices(); pi5(); close_shares(); others();
     printf("\n%s (%d failed)\n", bad ? "FAIL" : "PASS", bad);
     return bad != 0;
 }

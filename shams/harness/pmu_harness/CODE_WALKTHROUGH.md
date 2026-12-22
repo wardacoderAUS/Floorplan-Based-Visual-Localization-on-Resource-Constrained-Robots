@@ -135,7 +135,7 @@ passes, opens the pass asked for with `PMU_PASS`, and prints the board.
 |---|---|
 | `explain(c)` | In cycles: front end; the memory range; then either the measured stalls are divided (`SBE` branch) or the demands share what issue leaves (other branch). Anything it cannot know stays `NM`. |
 | `split_time(row)` | Shares of the wall time: WAITING, SYSTEM, and the result of `explain` scaled to the time in the program's own code. Sections named `device:...` become WAITING / device. |
-| `label_of()` | Largest category and sub-category; adds `(uncertain)` if either end of the memory range would change the category. |
+| `label_of()` | Largest category and sub-category, and every other within `CLOSE` (6 points) of it, always in the same order; adds `(uncertain)` if, at either end of the memory range, a category that is not named would be the largest. `sub_name()` writes the sub-category. |
 | `print_board()`, `print_tables()`, `print_quality()` | The output. `print_quality` also times the busy loop again to see whether the clock has changed. |
 | `thread_rows()`, `report_thread()`, `pmu_report()` | Checkpoints: one row per section, then "who used the core" for `main`. |
 | `csv_header()`, `csv_row()` | The same numbers as CSV. |
@@ -163,7 +163,7 @@ If the kernel does not record time waiting to run, `delay` is −1 and WAITING i
 
 | Thread | Code | Expected |
 |---|---|---|
-| `compute` | 4 independent float chains `a = a*0.9999 + 1e-4`; none may start at 1, which would stay 1 and be removed by the compiler | COMPUTE / waiting on results |
+| `compute` | 2 independent float chains `a = a*0.9999 + 1e-4`; none may start at 1, which would stay 1 and be removed by the compiler | COMPUTE / waiting on results |
 | `rand-mem` | `buf[x % words]`, `x` from a linear congruential generator | MEMORY / off-chip |
 | `seq-mem` | sum every word of the buffer, 8 times | COMPUTE / issue, some MEMORY |
 | `sleeper` | 50 × (sleep 2 ms + small loop) | WAITING / blocked |
@@ -171,6 +171,11 @@ If the kernel does not record time waiting to run, `delay` is −1 and WAITING i
 
 The only platform-specific part is starting threads: pthreads (Linux), FreeRTOS tasks on one
 core (ESP32-P4), or one after another (GAP9). `SCALE` reduces the work on microcontrollers.
+
+## `border_case.c`: two causes of the same size
+
+One thread, `compute-4`: the arithmetic of `compute` with 4 chains instead of 2. No expected label. It shows that a share of the cycles is not
+always the limit of a program.
 
 ## `mcu_main.c`
 

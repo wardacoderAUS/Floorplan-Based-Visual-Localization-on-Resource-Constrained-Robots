@@ -97,10 +97,10 @@ def main():
     md = ["# Comparison of two tries", "", "| | Results | Format |", "|---|---|---|", "| A | `%s` | %s |" % (a, kind[na]), "| B | `%s` | %s |" % (b, kind[nb]), "",
           "Median over the runs, range in brackets. `-`: not measured. WRAPPED: an impossible count.", ""]
     if na != nb and any(k[0] == "compute" or k[1] == "compute" for p in (pa, pb) for part in p.values() for k in part):
-        md += ["**The arithmetic differs between the tries.** In the first try the compiler had removed part of it (a chain that started at 1 and",
-               "stayed 1). Per pass, `compute` and `shared1..3` had 3 floating-point operations and 5 instructions, now 4 and 6; the checkpoint",
-               "`compute` had 1 and 3, now 3 and 5. More instructions are therefore expected in these rows, not more time: a pass still",
-               "waits for one chain. See `pmu_harness/CHANGES.md`, \"The first acceptance run\".", ""]
+        md += ["**The arithmetic differs between the tries.** Per pass, `compute` and `shared1..3` had 3 floating-point operations and 5",
+               "instructions in the first try, and have 2 and 4 now; the checkpoint `compute` had 1 and 3, and has 3 and 5 now. The time of a pass",
+               "should be the same, because it waits for one chain. The share of back-end stalls is not the same: fewer instructions leave more",
+               "stalled cycles. See `pmu_harness/CHANGES.md`, \"The first acceptance run\" and \"The second acceptance run\".", ""]
     for part in sorted(set(pa) & set(pb)):
         A, B = pa[part], pb[part]
         keys = [k for k in A if k in B] + [k for k in A if k not in B] + [k for k in B if k not in A]

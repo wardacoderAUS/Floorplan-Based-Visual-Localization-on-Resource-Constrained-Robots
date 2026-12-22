@@ -19,7 +19,8 @@ Accuracy (needs the dataset folder, for mav0/state_groundtruth_estimate0/data.cs
 Two experiments (--compare): comparison.md and fig_compare.png beside the two board folders.
 
 Numbers: each run<i>.csv row is the average per call of a section; a table cell is the
-median over the runs (min-max in summary.csv). "n/m" = not measured. Needs numpy; matplotlib for
+median over the runs (min-max in summary.csv); the label is that of the medians, with the number
+of runs that agree if not all do. "n/m" = not measured. Needs numpy; matplotlib for
 the figures. Reads the CSVs of the current harness; results of the first try (STALLED /
 KERNEL columns) are read by ../../archived/harness-first-try/harness/orbslam3/analyse_orbslam3.py.
 """
@@ -43,6 +44,12 @@ ORDER = {
 PARENT = {"orb-extract": "frame-total", "track": "frame-total", "track-motion": "track",
           "track-refkf": "track", "bow": "track", "track-localmap": "track",
           "new-keyframe": "track"}
+CLOSE = 6.0       # points: closer shares are both named, as in label_of() of pmu.c (which explains the value)
+SUBS = {"COMPUTE": (("results_pct", "waiting on results"), ("issue_pct", "issue")),
+        "MEMORY": (("offchip_pct", "off-chip"), ("onchip_pct", "on-chip")),
+        "FRONT-END": (("mispredict_pct", "mispredicts"), ("fetch_pct", "instruction fetch")),
+        "SYSTEM": (("faults_pct", "page faults"), ("system_other_pct", "other")),
+        "WAITING": (("preempted_pct", "preempted"), ("blocked_pct", "blocked"))}
 CONTAINERS = {"frame-total", "track"}           # contain other sections: never "the bottleneck"
 
 
@@ -65,6 +72,39 @@ def base_thread(name):
     return re.sub(r":\d+$", "", str(name))
 
 
+def causes(r):
+    """the largest category and every one close to it, in table order: [(column, name)]"""
+    have = [(c, n) for c, n in zip(CATS, CAT_NAMES) if isinstance(r.get(c), float)]
+    top = max((r[c] for c, _ in have), default=0)
+    return [(c, n) for c, n in have if top - r[c] <= CLOSE]
+
+
+def label_of(r):
+    """the label of a row of shares, by the same rule as label_of() in pmu.c"""
+    named, parts = causes(r), []
+    if not named:
+        return "n/m"
+    for _, name in named:
+        (a, an), (b, bn) = SUBS.get(name, ((None, ""), (None, "")))
+        if name == "WAITING" and (r.get("device_pct") or 0) > 0:
+            a, an, b, bn = "device_pct", "device", "preempted_pct", "preempted"
+        x, y = (r.get(k) if isinstance(r.get(k), float) else None for k in (a, b))
+        if name == "UNEXPLAINED" and not isinstance(r.get("cycles"), float):
+            name = "RUNNING (no counters)"
+        if x is not None or y is not None:
+            both = x is not None and y is not None and abs(x - y) <= CLOSE
+            name += " / " + (an if both or y is None or (x is not None and x > y) else bn) + (" + " + bn if both else "")
+        parts.append(name)
+    text = " and ".join(parts)
+    m, lo, hi, c = (r.get(k) for k in ("memory_pct", "memory_lo_pct", "memory_hi_pct", "compute_pct"))
+    if all(isinstance(v, float) for v in (m, lo, hi, c, r.get("results_pct"))):
+        for end in (lo, hi):                       # at either end of the range, is the largest one named?
+            at = dict({k: r[k] for k in CATS if isinstance(r.get(k), float)}, memory_pct=end, compute_pct=c + m - end)
+            if max(at, key=at.get) not in [k for k, _ in named]:
+                return text + " (uncertain)"
+    return text
+
+
 def combine(rows):
     """several threads of one name in one run -> one row (times added, shares time-weighted)"""
     if len(rows) == 1:
@@ -82,7 +122,7 @@ def combine(rows):
         else:
             out[k] = sum(vals)
     out["time_ms"] = t
-    out["label"] = max(rows, key=lambda r: r["time_ms"] or 0)["label"]
+    out["label"] = label_of(out)
     return out
 
 
@@ -96,6 +136,10 @@ def median_rows(per_run):
         else:
             med[k] = lo[k] = hi[k] = Counter(r.get(k) for r in per_run).most_common(1)[0][0]
     med["nruns"] = len(per_run)
+    med["label"] = label_of(med)                   # of the medians; how many runs say the same is added
+    same = sum(r.get("label") == med["label"] for r in per_run)
+    if same < len(per_run):
+        med["label"] += f" ({same} of {len(per_run)} runs)"
     return med, lo, hi
 
 
@@ -253,15 +297,15 @@ def hidden_share(r):
 
 def why(r):
     """one-line reason for a bottleneck, from its categories"""
-    parts = sorted(zip(CATS, CAT_NAMES), key=lambda c: -(r.get(c[0]) or 0))
-    k, name = parts[0]
-    text = f"{name} {f(r.get(k), 0)}%"
-    if name == "COMPUTE":
+    named = causes(r)
+    names = [n for _, n in named]
+    text = " and ".join(f"{n} {f(r.get(k), 0)}%" for k, n in named) + (" (too close to order)" if len(named) > 1 else "")
+    if "COMPUTE" in names:
         text += f" (issue {f(r.get('issue_pct'), 0)}%, waiting on results {f(r.get('results_pct'), 0)}%)"
-    if name == "MEMORY" or (r.get("memory_pct") or 0) >= 15:
+    if "MEMORY" in names or (r.get("memory_pct") or 0) >= 15:
         text += (f"; memory between {mem_range(r)}%, {off_chip(r)} of it off-chip, "
                  f"at least {hidden_share(r)} of the misses' latency hidden")
-    if (r.get("frontend_pct") or 0) >= 10 and name != "FRONT-END":
+    if (r.get("frontend_pct") or 0) >= 10 and "FRONT-END" not in names:
         text += f"; front end {f(r.get('frontend_pct'), 0)}%"
     return text
 

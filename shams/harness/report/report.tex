@@ -205,7 +205,7 @@ Misses are named by where the data came from. What missed level $k{+}1$ is part 
 C_{lo} &= \min\Big(\textstyle\sum_k n_k\,o_k,\; B\Big), \\
 C_{hi} &= \min\Big(\textstyle\sum_k n_k\,a_k + X\,o_3,\; B\Big).
 \end{align}
-The middle of the range is reported, always together with the range, and $C_{results}=B-C_{mem}$. If the largest category would differ between the two ends, the label is marked as uncertain. Where the core counts memory stalls separately, $C_{mem}=B_{mem}$ and no range is needed.
+The middle of the range is reported, always together with the range, and $C_{results}=B-C_{mem}$. If a category that the label does not name would be the largest at one of the two ends, the label is marked as uncertain. Where the core counts memory stalls separately, $C_{mem}=B_{mem}$ and no range is needed.
 
 \paragraph{Cores without stall counters.} On the Cortex-A57 and the ESP32-P4, $C_{issue}=I/IPC_{peak}$. The remaining cycles are shared between memory (the range above, bounded by what is left), waiting on results ($w_{fp}(FP+SIMD)$) and the front end (mispredicts and instruction misses at their prices). If these demands exceed the remainder, each keeps its proportion; if they fall short, the difference is UNEXPLAINED. All of these values are estimates.
 
@@ -232,7 +232,7 @@ UNEXPLAINED & running time the counters cannot attribute \\ \hline
 \end{tabularx}
 \end{table}
 
-\paragraph{Labels.} The label is the largest category followed by its largest sub-category (Table~\ref{tab:cats}), for example \textbf{MEMORY\,/\,off-chip} or \textbf{WAITING\,/\,preempted}. Without a cycle counter, running time cannot be divided and is labelled \textbf{RUNNING}. A value that could not be measured is shown as n/m, never as zero.
+\paragraph{Labels.} The label is the largest category followed by its largest sub-category (Table~\ref{tab:cats}), for example \textbf{MEMORY\,/\,off-chip} or \textbf{WAITING\,/\,preempted}. Every other category or sub-category within 6 percentage points of the largest is named as well, for example \textbf{COMPUTE\,/\,waiting on results + issue}. The acceptance test allows a share to vary by 3 points between runs; the difference of two shares can then vary by 6, so the order of two closer shares could change with the run. Without a cycle counter, running time cannot be divided and is labelled \textbf{RUNNING}. A value that could not be measured is shown as n/m, never as zero.
 
 \paragraph{Hidden latency.} Every miss at its price alone, minus $C_{hi}$, is the memory latency that certainly cost nothing, because misses overlapped each other or other work. Preempted and blocked time are never hidden: while a thread is not running, it does no work.
 
@@ -316,7 +316,7 @@ Table~\ref{tab:workload} lists the threads and their expected labels, and Listin
 \begin{tabularx}{\textwidth}{|l|L|L|L|>{\raggedright\arraybackslash}p{2.6cm}|}
 \hline
 \textbf{Thread} & \textbf{What it does} & \textbf{Resource exercised} & \textbf{Expected counter signature} & \textbf{Expected label} \\ \hline
-\code{compute} & 4 independent floating-point multiply--add chains in registers & arithmetic units & many FP operations, negligible misses & COMPUTE / waiting on results \\ \hline
+\code{compute} & 2 independent floating-point multiply--add chains in registers & arithmetic units & many FP operations, negligible misses & COMPUTE / waiting on results \\ \hline
 \code{rand-mem} & reads the buffer at pseudo-random positions & memory latency & about one miss per read at every level; high hidden share on out-of-order cores & MEMORY / off-chip \\ \hline
 \code{seq-mem} & reads every word of the buffer in order, 8 times & memory bandwidth & about one miss per 64-byte line; latency largely hidden by prefetching & COMPUTE / issue, some MEMORY \\ \hline
 \code{sleeper} & sleeps 2\,ms, then a short loop, 50 times & none (thread blocked) & few instructions; mostly voluntary switches & WAITING / blocked \\ \hline
@@ -327,12 +327,11 @@ main & starts the threads and waits for them & none & few instructions & WAITING
 
 \begin{lstlisting}[caption={Thread bodies of the validation program (\code{workload.c}); \code{SCALE} reduces work on microcontrollers.},label={lst:work}]
 static void compute(void) {
-  float a = 5, b = 2, c = 3, d = 4;
+  float a = 5, b = 2;
   for (long i = 0; i < 40000000L / SCALE; i++) {
     a = a*0.9999f + 1e-4f;  b = b*0.9999f + 1e-4f;
-    c = c*0.9999f + 1e-4f;  d = d*0.9999f + 1e-4f;
   }
-  sink = (uint64_t)(a + b + c + d);
+  sink = (uint64_t)(a + b);
 }
 static void rand_mem(void) {
   uint32_t x = 1, s = 0;
@@ -359,7 +358,7 @@ static void sleeper(void) {
 }
 \end{lstlisting}
 
-\paragraph{\code{compute}.} Four independent chains let the floating-point unit work in parallel, while each chain waits on its own previous result. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE\,/\,waiting on results. No chain may start at 1: $1\times0.9999+0.0001=1$ in single precision, so the compiler replaces such a chain by a constant.
+\paragraph{\code{compute}.} Two independent chains run in parallel, and each waits on its own previous result for most of the time. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE\,/\,waiting on results. No chain may start at 1: $1\times0.9999+0.0001=1$ in single precision, so the compiler replaces such a chain by a constant. A separate program, \code{border\_case.c}, has four chains and no expected label: on the Raspberry Pi~5 its two causes, issue and waiting on results, have the same size (Section~\ref{sec:state}).
 
 \paragraph{\code{rand-mem} and \code{seq-mem}.} Random reads defeat prefetching, so almost every load misses at every level and pays the latency of main memory; consecutive iterations are independent, so on out-of-order cores several misses are in flight and part of the latency is hidden. Sequential reads fetch one line per sixteen loads, and prefetchers fetch ahead, so most of their latency should be hidden and issue should dominate. Together they test the miss counters, the prices and the memory range.
 
@@ -368,7 +367,7 @@ static void sleeper(void) {
 A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, among them random branches for the front end, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around the first use of a new 64\,MB table (expected: SYSTEM\,/\,page faults), an arithmetic phase and a lookup called thirty times.
 
 \subsection{Acceptance test}
-Before any experiment on a board, a script runs these three programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
+Before any experiment on a board, a script runs these programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label, with no second cause beside it, in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
 
 
 \section{Preliminary test}\label{sec:prelim}
@@ -582,8 +581,24 @@ Two of our expectations were also wrong. The section that fills a new table spen
 \subsection{Open question}
 ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes at every start; the front-end counters of the corrected version and runs without address randomisation will test this.
 
-\subsection{State of the corrected version}
-The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. On the Raspberry Pi~5 the first acceptance run passed 32 of 33 checks. The remaining one expected 160 million floating-point operations in \code{compute} and measured 120 million. The harness was right: the compiler had removed one of the four chains, which started at 1 and never changed. The test programs were corrected, and the acceptance test now also checks their machine code. It has to be repeated on the board, so no corrected results are given.
+\subsection{State of the corrected version}\label{sec:state}
+The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. 
+
+On the Raspberry Pi~5 the first acceptance run passed 32 of 33 checks. The remaining one expected 160 million floating-point operations in \code{compute} and measured 120 million. The harness was right: the compiler had removed one of the four chains, which started at 1 and never changed. The test programs were corrected, and the test now also checks their machine code.
+
+The second run passed 35 of 36 checks. With all four chains, \code{compute} was labelled issue instead of waiting on results. Table~\ref{tab:tie} shows why: the core was stalled in exactly half of the cycles. The fourth chain added an instruction to each pass but no time, so the wait for the previous result still sets the pace. The counts were right, but a tie decided the label. The border was not moved. \code{compute} now has two chains, for which we expect about 62.5\% stalled cycles, and labels name both causes when they are close. The test has to be repeated on the board, so no corrected results are given.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Arithmetic loop on the Raspberry Pi~5 (measured, 5 runs each).}
+\label{tab:tie}
+\begin{tabularx}{\columnwidth}{|L|L|L|L|}
+\hline
+\textbf{Chains} & \textbf{Instructions per pass} & \textbf{Cycles per pass} & \textbf{Back-end stalls} \\ \hline
+3 & 5.00 & 4.00 & 56.2\% \\ \hline
+4 & 6.00 & 4.00 & 50.0\% \\ \hline
+\end{tabularx}
+\end{table}
 
 \section{Evaluation plan}
 On each target board the acceptance test is run first. Then the harness is run alone (the board diagnosis), with the validation program, and with ORB-SLAM3, per thread and per function. For each board we will report:
@@ -600,6 +615,7 @@ Comparing the category tables across boards tests the central claim: that one un
 \section{Limitations}
 \begin{itemize}
   \item \textbf{Shared hardware.} Not every counter describes one thread. Per-thread counters on Linux (cycles, instructions, the core's own cache refills and stall cycles) are saved and restored with the thread, and private caches (L1, and L2 on the Cortex-A76) serve only the running thread, so these values are measured per thread. A cache shared by several cores (L3 on the Raspberry Pi~5, L2 on the Jetson Nano) is different: a thread's own misses in it are counted, but how many of them were caused by other threads evicting its data cannot be separated. On the ESP32-P4 and GAP9 the counters belong to the whole core. Values that depend on shared resources are therefore reported as shared, and any per-thread value derived from them (for example from the thread's memory time or L1 misses) is an estimate, never a measured fact. The harness reads the cache sharing from the operating system and names shared levels in its output. Isolating threads with locks was rejected: it slows the program, changes the behaviour being measured, and most boards give no control over shared hardware.
+  \item \textbf{A cause is not a cure.} Shares of cycles show what the core was doing, not always what would make the program faster. The four-chain loop of Table~\ref{tab:tie} issues instructions in half of its cycles, yet removing a quarter of its arithmetic saves no time.
   \item \textbf{Checkpoint cost.} Each checkpoint makes four system calls on Linux; sections of only a few microseconds should be grouped into larger ones.
   \item \textbf{Several runs for all details.} The instruction mix and front-end details come from further runs of the program, not from the run whose time is divided.
   \item \textbf{Memory is an estimate on most cores.} Only cores with a separate memory-stall event measure it. Elsewhere it is a range, which is wide when a program mixes dependent and independent misses.

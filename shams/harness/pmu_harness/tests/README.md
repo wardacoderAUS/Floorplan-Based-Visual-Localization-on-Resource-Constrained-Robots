@@ -18,6 +18,7 @@ gcc -O2 tests/test_method.c -o /tmp/test_method -pthread -lm && /tmp/test_method
 | windows | a counter that took turns; half a window; an empty window; a count that falls | the arithmetic of the first try gives 1.8e19, the current one 50; scaled, lost and backwards are reported |
 | prices | a made-up memory hierarchy with the Raspberry Pi 5's sizes and latencies | the prices it was made from; 3% noise moves none by 10%; levels that cannot be separated are refused |
 | Raspberry Pi 5 | counts recorded in the first try | the label each program implies; categories add up to 100% |
+| causes of the same size | the stall counts of 4 chains measured on the Raspberry Pi 5; shares 5.8 and 6.2 points apart; two categories at 51/49 and 49/51 | both causes named below 6 points, one above; the same label whichever is larger |
 | other boards | made-up counts for a Cortex-A57, a Cortex-A78AE, GAP9, a polled device | right category; `n/m` where the board cannot tell |
 
 **Result:** all lines pass (checked on x86-64, GCC 13).

@@ -26,7 +26,7 @@ Targets: Raspberry Pi 5, Jetson Nano, ESP32-P4, GAP9 (and any Linux machine).
 | Folder | What is inside | Read it for |
 |---|---|---|
 | [`literature-review/`](literature-review/) | the review of existing timing tools and the gap they leave | why this harness is needed |
-| [`pmu_harness/`](pmu_harness/) | the code: `pmu.c`, `pmu.h`, `pmurun.c`, checkpoints, the validation programs `workload.c`, `demo.c`, `checkpoints_example.c`, microcontroller projects; `README.md` (method, equations, usage), `CODE_WALKTHROUGH.md` (every part of the code explained), `CHANGES.md` (what changed since the first try, and why) | how it works, how to use it |
+| [`pmu_harness/`](pmu_harness/) | the code: `pmu.c`, `pmu.h`, `pmurun.c`, checkpoints, the validation programs `workload.c`, `demo.c`, `checkpoints_example.c`, `border_case.c`, microcontroller projects; `README.md` (method, equations, usage), `CODE_WALKTHROUGH.md` (every part of the code explained), `CHANGES.md` (what changed since the first try, and why) | how it works, how to use it |
 | [`acceptance/`](acceptance/) | the acceptance test: known programs, PASS or FAIL per line | whether the harness can be trusted on a board |
 | [`orbslam3/`](orbslam3/) | ORB-SLAM3 with harness checkpoints: patch, build, dataset, run and analysis scripts | profiling a real SLAM system, per thread and per function |
 | [`report/`](report/) | the report (PDF and LaTeX source) | the full academic description, results and analysis |
@@ -69,6 +69,12 @@ are measured per thread. A cache shared by several cores (L3 on the Raspberry Pi
 whole-core counters (ESP32-P4, GAP9) are reported as shared: per-thread values derived from
 them are estimates, never measured facts. Details: `pmu_harness/README.md`, "Counter scope".
 
+## Limitation: a cause is not a cure
+
+The shares say what the core was doing, not always what would make the program faster. Evidence: on the Raspberry Pi 5, a loop with 4 chains
+of arithmetic spends half of its cycles issuing instructions, but takes exactly as long as with 3 chains. The wait for each chain's
+previous result sets the pace ([`pmu_harness/CHANGES.md`](pmu_harness/CHANGES.md#the-second-acceptance-run)).
+
 ## What changed since the first try
 
 The [first try](../archived/harness-first-try/) is kept complete: code, results, logs, analysis and proof. Its times, waiting and accuracy were
@@ -83,6 +89,7 @@ right; its split of the running time was not.
 | leave waiting for arithmetic unexplained | name it: COMPUTE / waiting on results | it was 56% of a pure arithmetic thread |
 | trust the kernel's list of events | test every counter on loops with known answers | five counters were never used |
 | trust the output | run an acceptance test first | complete-looking tables were wrong |
+| name one cause, however close the second is | name both when they are within 6 points | a tie was decided by 0.01% of the cycles (found by the acceptance test) |
 
 Every change with its code, before and after: [`pmu_harness/CHANGES.md`](pmu_harness/CHANGES.md).
 
@@ -103,8 +110,8 @@ Every change with its code, before and after: [`pmu_harness/CHANGES.md`](pmu_har
 
 ## Results and analysis
 
-**Pending.** On the Raspberry Pi 5 the first acceptance run passed 32 of 33 lines. The failing one was an error in a test program, now corrected; the
-test has to be repeated ([`acceptance/`](acceptance/README.md#status)). After it passes and the experiments are done, this section will hold the results, their
+**Pending.** On the Raspberry Pi 5 the first acceptance run passed 32 of 33 lines (a test program was wrong) and the second 35 of 36 (a label was
+decided by a tie). Both are corrected; the test has to be repeated ([`acceptance/`](acceptance/README.md#status)). After it passes and the experiments are done, this section will hold the results, their
 analysis, and the comparison with the first try (`reproducibility/compare_tries.py`). The files will be in
 [`experiments/raspberry-pi-5/`](experiments/).
 
@@ -116,7 +123,7 @@ analysis, and the comparison with the first try (`reproducibility/compare_tries.
 | 2. Laptop, no counters | threads, preempted / blocked and memory latencies confirmed | [`experiments/laptop/`](experiments/laptop/) |
 | 3. First try on the Raspberry Pi 5 | times, waiting and ORB-SLAM3 accuracy good; the split of the running time not reliable | [`../archived/harness-first-try/`](../archived/harness-first-try/) |
 | 4. This harness | each error of the first try proved, explained and corrected | [`pmu_harness/CHANGES.md`](pmu_harness/CHANGES.md) |
-| 5. Acceptance test on the Raspberry Pi 5 | 32 of 33 lines passed; a test program was wrong and is corrected; **repeat next** | [`acceptance/`](acceptance/) |
+| 5. Acceptance test on the Raspberry Pi 5 | 32 of 33, then 35 of 36 lines passed; both causes found and corrected; **repeat next** | [`acceptance/`](acceptance/) |
 | 6. Test programs and ORB-SLAM3 on the Raspberry Pi 5 | after step 5 passes | `experiments/raspberry-pi-5/` |
 | 7. Jetson Nano, ESP32-P4, GAP9 | planned | |
 

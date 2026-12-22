@@ -142,6 +142,8 @@ trajectories are in the archive. The new runs are pending; afterwards both can b
 - **Per section** (`2-checkpoints`): each row is the average per call of a section;
   `total = time per call x calls`. The bottleneck of a thread is the section (not
   `frame-total` or `track`, which contain others) with the largest total time.
+- **Label:** made from the medians by the same rule as in the harness: causes within 6 points of the largest are
+  all named, because their order could change with the run. If not every run gives this label, the number that does is added.
 - **Counters:** the split of the time comes from pass 1. Instruction mix, mispredicts, page walks and instruction-cache
   misses come from one extra run per group (`pass<p>.csv`), so they describe another run of the same work.
 - **Runs:** each table cell is the median of the runs; `summary.csv` gives the minimum and

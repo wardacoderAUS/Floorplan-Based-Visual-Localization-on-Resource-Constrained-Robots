@@ -185,8 +185,8 @@ ahead by the prefetcher. With the prices alone `a_k` and overlapped `o_k`:
 
 $$C_{lo} = \min\Big(\sum_k n_k o_k,\ B\Big) \qquad C_{hi} = \min\Big(\sum_k n_k a_k + X o_3,\ B\Big) \qquad C_{memory} = \frac{C_{lo} + C_{hi}}{2}$$
 
-The range is always printed. A narrow range means the answer is sure; if the largest category would change between its two
-ends, the label says `(uncertain)`. Cores that count memory stalls separately (`STALL_BACKEND_MEM`) need no range.
+The range is always printed. A narrow range means the answer is sure; if a category that the label does not name would be
+the largest at one of its ends, the label says `(uncertain)`. Cores that count memory stalls separately (`STALL_BACKEND_MEM`) need no range.
 
 **Cores without stall counters** (Cortex-A57, ESP32-P4): issue is `instructions / peak`, and the rest is shared between
 MEMORY, waiting on results (fp and SIMD operations x their wait) and FRONT-END (mispredicts and instruction misses x
@@ -195,13 +195,20 @@ UNEXPLAINED. All of these are estimates.
 
 **Time.** With `tau` the length of a cycle: `T_user = tau C`, `SYSTEM = T_run - T_user`, `WAITING = T_wall - T_run`.
 
+**Label.** The largest category and its largest sub-category. Every other one within 6 points of the largest is named too: each share may vary by 3
+points between runs, so the order of two closer shares could change with the run. Two names mean *too close to order*.
+
+**What a share does not say.** Shares of cycles show what the core was doing, not always what would make the program faster. With 4 chains of
+arithmetic, the Cortex-A76 issues instructions in half of the cycles, yet a pass takes the same 4 cycles as with 3 chains: the wait for the
+previous result sets the pace ([`CHANGES.md`](CHANGES.md#the-second-acceptance-run)). To find out what limits a program, change it and measure again.
+
 **Hidden latency** = every miss at its price alone, minus the upper end of the MEMORY range: the part that certainly cost
 nothing, because misses overlapped each other or other work.
 
 ### Output
 
 1. **what the code did**: instructions, IPC, operations as % of instructions, misses and mispredicts per 1000 instructions;
-2. **categories** as % of the wall time, with the label (largest category / largest sub-category);
+2. **categories** as % of the wall time, with the label: largest category / largest sub-category, or both names when two are within 6 points (`COMPUTE / waiting on results + issue`; `COMPUTE / issue and MEMORY / off-chip`);
 3. **sub-categories** and the memory range;
 4. **delays** in ms: memory alone / exposed / hidden, preempted, blocked, switches, page faults;
 5. **quality** of the counts.
@@ -280,7 +287,7 @@ to find its threads and explain them. Each thread has one known personality:
 
 | Thread | What it does | Expected label |
 |---|---|---|
-| `compute` | floating-point arithmetic in registers | COMPUTE / waiting on results |
+| `compute` | floating-point arithmetic in registers: 2 independent chains | COMPUTE / waiting on results |
 | `rand-mem` | reads a large buffer (64 MB on Linux, 4 MB PSRAM on ESP32-P4) at random positions | MEMORY / off-chip |
 | `seq-mem` | reads the same buffer in order | COMPUTE / issue, with some MEMORY: the prefetcher brings the data early |
 | `sleeper` | sleeps 2 ms, then a little work, 50 times | WAITING / blocked |
@@ -294,7 +301,10 @@ the core" table.
 **`checkpoints_example.c`: checkpoints in an ordinary program** (`init` = SYSTEM / page faults, `compute` = COMPUTE /
 waiting on results, `lookup` = MEMORY / off-chip, called 30 times).
 
-`../acceptance/` runs all three on the board and checks the answers; `tests/` checks the method without a board.
+**`border_case.c`: two causes of the same size.** One thread, `compute-4`, with 4 chains instead of 2. On the Raspberry Pi 5 *issue* and *waiting on
+results* are equal, so it has no expected label; its counts and cycles are checked.
+
+`../acceptance/` runs all four on the board and checks the answers; `tests/` checks the method without a board.
 
 ---
 
@@ -306,6 +316,7 @@ waiting on results, `lookup` = MEMORY / off-chip, called 30 times).
 | `pmu.c` | board layer, counter tests, passes, prices, measurement, explanation, run mode |
 | `pmurun.c` | the `pmurun` launcher (Linux): board only, or a program |
 | `workload.c` | validation program with no harness calls |
+| `border_case.c` | two causes of the same size: counts and cycles are checked, no expected label |
 | `mcu_main.c` | microcontroller entry: `pmu_profile("workload", ...)` |
 | `demo.c` | checkpoint validation with known answers |
 | `checkpoints_example.c` | how to add checkpoints to a program |
@@ -353,4 +364,4 @@ cd gap && cmake -B build && cmake --build build --target run
 
 **Status.** The Linux version was run on emulated Cortex-A57 and Cortex-A76 boards (kernels 6.12 and 4.9) and on x86-64.
 The ESP32-P4 and GAP9 sections were compiled against stand-in headers only. On the Raspberry Pi 5 the
-first acceptance run passed 32 of 33 lines and has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).
+first acceptance run passed 32 of 33 lines, the second 35 of 36; it has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).

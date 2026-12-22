@@ -7,6 +7,8 @@ It builds the harness, runs programs whose answer is known, and prints PASS, FAI
   - before running: the compiler kept all the arithmetic of the test programs
   - 5 runs of workload.c under pmurun and 5 runs of checkpoints_example.c (pass 1)
   - 1 run of demo.c (front end), 1 run of workload.c per detail pass, 2 board-only runs of an -O3 build
+  - 5 runs of border_case.c and 1 per detail pass: counts and cycles are checked, its label is only printed
+A label that names two causes (" + " or " and ") does not pass where one cause is expected.
 SKIP: the board does not have the counter the line needs. Exit code 0 only if nothing FAILED.
 Everything printed by the runs is kept in the output folder (default: a new folder in /tmp).
 """
@@ -15,6 +17,7 @@ import csv, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.join(HERE, "..", "pmu_harness")
 RUNS = 5
+PASSES = 40e6               # compute (workload.c) and compute-4 (border_case.c): passes of the loop
 READS = 8e6                  # rand-mem: random reads in 64 MB (workload.c)
 TABLE = 64 * 2 ** 20         # checkpoints_example.c: bytes first touched in "init"
 results = {"PASS": 0, "FAIL": 0, "SKIP": 0}
@@ -76,6 +79,22 @@ def val(row, key):
     return float(v) if v not in (None, "") else None
 
 
+def fits(label, want):
+    """the expected category (and sub-category, if one is expected), and no second cause beside it"""
+    return label.startswith(want) and " and " not in label and not (" / " in want and " + " in label)
+
+
+def per_pass(runs, key):
+    """one line per run: what one pass of the loop cost"""
+    for i, (_, d) in enumerate(runs):
+        r = d.get(key)
+        n, c, b = (val(r, k) for k in ("instructions", "cycles", "stall-backend"))
+        if c:
+            say("      %s, run %d, per pass: %s instructions, %.3f cycles; back-end stalls %s of the cycles; issue %s%%, waiting on results %s%%; %s"
+                % (key[0], i + 1, "%.2f" % (n / PASSES) if n is not None else "n/m", c / PASSES, "%.2f%%" % (100 * b / c) if b is not None else "n/m",
+                   r.get("issue_pct") or "n/m", r.get("results_pct") or "n/m", r["label"]))
+
+
 def spread(values):
     v = [x for x in values if x is not None]
     return max(v) - min(v) if v else None
@@ -91,11 +110,12 @@ def main():
     pmurun = build(out, "pmurun", ["pmu.c", "pmurun.c"])
     pmurun3 = build(out, "pmurun-O3", ["pmu.c", "pmurun.c"], ("-O3", "-march=native"))
     workload = build(out, "workload", ["workload.c"])
+    border = build(out, "border_case", ["border_case.c"])
     chk = build(out, "checkpoints", ["pmu.c", "checkpoints_example.c"])
     demo = build(out, "demo", ["pmu.c", "demo.c"])
 
     say("-- test programs: the compiler kept all the arithmetic --")
-    for source, function, want in (("workload.c", "compute", 4), ("demo.c", "arithmetic", 4), ("checkpoints_example.c", None, 3)):
+    for source, function, want in (("workload.c", "compute", 2), ("demo.c", "arithmetic", 2), ("checkpoints_example.c", None, 3), ("border_case.c", "compute4", 4)):
         n = multiplies(source, function)
         check(n == want, "%s: %d fp multiplies per pass" % (source + (" " + function + "()" if function else ""), want), "%d in the machine code" % n)
 
@@ -106,6 +126,8 @@ def main():
     m = re.search(r"^pass:\s+\d+ of (\d+)", texts[0], re.M)
     passes = int(m.group(1)) if m else 0
     detail = [run(out, "workload-pass%d" % p, [pmurun, workload], PMU_PASS=str(p)) for p in range(2, passes + 1)]
+    b4 = [run(out, "border%d" % (i + 1), [pmurun, border]) for i in range(RUNS)]
+    b4_detail = [run(out, "border-pass%d" % p, [pmurun, border], PMU_PASS=str(p)) for p in range(2, passes + 1)]
     demo_rows = run(out, "demo1", [demo])[1]
     o3 = [run(out, "board-O3-%d" % i, [pmurun3])[0] for i in (1, 2)]
 
@@ -118,11 +140,11 @@ def main():
     say("\n-- counting --")
     have = "cycles" in texts[0]
     check(have, "the board gives cycles", "yes" if have else "no: check perf_event_paranoid and root/VM limits")
-    rows = [r for _, d in w + c + detail for r in d.values()]
+    rows = [r for _, d in w + c + detail + b4 + b4_detail for r in d.values()]
     raw = [k for k in (rows[0] if rows else {}) if k == "cycles" or k in COUNTERS]
     wrong = sum(1 for r in rows for k in raw if val(r, k) is not None and not 0 <= val(r, k) < 1e15)
     back = sum(int(val(r, "backwards") or 0) for r in rows)
-    check(wrong == 0 and back == 0 if have else None, "no negative or wrapped count in %d runs" % (len(w + c + detail)), "%d wrong values, %d backwards" % (wrong, back))
+    check(wrong == 0 and back == 0 if have else None, "no negative or wrapped count in %d runs" % (len(w + c + detail + b4 + b4_detail)), "%d wrong values, %d backwards" % (wrong, back))
     scaled, lost = (sum(int(val(r, k) or 0) for r in rows) for k in ("scaled", "lost"))
     check(scaled == 0 and lost == 0 if have else None, "no counter had to take turns", "%d windows scaled, %d lost" % (scaled, lost))
     clocks = [float(x) for t in texts for x in re.findall(r"clock ([+-][\d.]+)% since", t)]
@@ -148,7 +170,7 @@ def main():
     def label(runs, key, want, what):
         got = [d[key]["label"] if key in d else "missing" for _, d in runs]
         off_core = want.startswith("WAITING")
-        check(all(g.startswith(want) for g in got) if have or off_core else None, "%s -> %s" % (what, want), ", ".join(sorted(set(got))))
+        check(all(fits(g, want) for g in got) if have or off_core else None, "%s -> %s" % (what, want), ", ".join(sorted(set(got))))
     P = "whole-program"
     label(w, ("compute", P), "COMPUTE / waiting on results", "compute")
     label(w, ("rand-mem", P), "MEMORY", "rand-mem")
@@ -175,9 +197,20 @@ def main():
     lv = lambda x: " / ".join("%.2f" % (val(x, k) / 1e6) if val(x, k) is not None else "n/m" for k in ("L1D-misses", "L2-misses", "L3-misses"))
     say("      misses, M (L1 / L2 / L3): rand-mem %s   seq-mem %s" % (lv(r), lv(s)))
     say("      (seq-mem with far more L3 than L2 misses: the extra lines were fetched ahead by the prefetcher)")
-    ops = [val(d.get(("compute", P)), "fp-ops") for _, d in w[:1] + detail]
-    ops = [x for x in ops if x is not None]
-    check(all(abs(x / 160e6 - 1) <= 0.05 or abs(x / 320e6 - 1) <= 0.05 for x in ops) if ops else None, "compute: 160 M fp operations (320 M if not fused)", ", ".join("%.0f M" % (x / 1e6) for x in ops) or "not counted")
+    for name, chains, runs in (("compute", 2, w[:1] + detail), ("compute-4", 4, b4[:1] + b4_detail)):
+        n = chains * PASSES
+        ops = [val(d.get((name, P)), "fp-ops") for _, d in runs]
+        ops = [x for x in ops if x is not None]
+        check(all(abs(x / n - 1) <= 0.05 or abs(x / (2 * n) - 1) <= 0.05 for x in ops) if ops else None,
+              "%s: %.0f M fp operations (%.0f M if not fused)" % (name, n / 1e6, 2 * n / 1e6), ", ".join("%.0f M" % (x / 1e6) for x in ops) or "not counted")
+
+    say("\n-- two causes of the same size (border_case.c: no expected label) --")
+    per_pass(w, ("compute", P))
+    per_pass(b4, ("compute-4", P))
+    two, four = (sorted(x for x in (val(d.get((name, P)), "cycles") for _, d in runs) if x) for name, runs in (("compute", w), ("compute-4", b4)))
+    ok = len(two) == RUNS and len(four) == RUNS
+    check(abs(four[RUNS // 2] / two[RUNS // 2] - 1) <= 0.05 if ok else None, "4 chains take the same cycles as 2 (within 5%): not limited by issue",
+          "%.3f and %.3f cycles per pass (medians)" % (four[RUNS // 2] / PASSES, two[RUNS // 2] / PASSES) if ok else "not counted")
 
     say("\n-- repeatability over %d runs (points of wall time) --" % RUNS)
     cats = ["compute_pct", "memory_pct", "frontend_pct", "system_pct", "waiting_pct", "unexplained_pct"]
@@ -196,7 +229,7 @@ def main():
         say("      (this board counts memory stalls directly: MEMORY is measured)")
 
     say("\nRESULT: %s   (%d passed, %d failed, %d skipped)" % ("FAIL" if results["FAIL"] else "PASS", results["PASS"], results["FAIL"], results["SKIP"]))
-    for x in ("pmurun", "pmurun-O3", "workload", "checkpoints", "demo"):
+    for x in ("pmurun", "pmurun-O3", "workload", "border_case", "checkpoints", "demo"):
         os.remove(os.path.join(out, x))
     with open(os.path.join(out, "acceptance.txt"), "w") as fh:
         fh.write("\n".join(log) + "\n")
