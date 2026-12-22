@@ -103,7 +103,8 @@ Every change with its code, before and after: [`pmu_harness/CHANGES.md`](pmu_har
 
 ## Results and analysis
 
-**Pending.** The harness has not run on a real board yet. After the acceptance test and the experiments, this section will hold the results, their
+**Pending.** On the Raspberry Pi 5 the first acceptance run passed 32 of 33 lines. The failing one was an error in a test program, now corrected; the
+test has to be repeated ([`acceptance/`](acceptance/README.md#status)). After it passes and the experiments are done, this section will hold the results, their
 analysis, and the comparison with the first try (`reproducibility/compare_tries.py`). The files will be in
 [`experiments/raspberry-pi-5/`](experiments/).
 
@@ -115,8 +116,9 @@ analysis, and the comparison with the first try (`reproducibility/compare_tries.
 | 2. Laptop, no counters | threads, preempted / blocked and memory latencies confirmed | [`experiments/laptop/`](experiments/laptop/) |
 | 3. First try on the Raspberry Pi 5 | times, waiting and ORB-SLAM3 accuracy good; the split of the running time not reliable | [`../archived/harness-first-try/`](../archived/harness-first-try/) |
 | 4. This harness | each error of the first try proved, explained and corrected | [`pmu_harness/CHANGES.md`](pmu_harness/CHANGES.md) |
-| 5. Acceptance test on the Raspberry Pi 5 | **next** | [`acceptance/`](acceptance/) |
+| 5. Acceptance test on the Raspberry Pi 5 | 32 of 33 lines passed; a test program was wrong and is corrected; **repeat next** | [`acceptance/`](acceptance/) |
 | 6. Test programs and ORB-SLAM3 on the Raspberry Pi 5 | after step 5 passes | `experiments/raspberry-pi-5/` |
 | 7. Jetson Nano, ESP32-P4, GAP9 | planned | |
 
-**State of the code:** checked on recorded counts, on emulated Arm boards and on x86-64; not yet on a real board.
+**State of the code:** checked on recorded counts, on emulated Arm boards and on x86-64; the acceptance test on the Raspberry Pi 5 has not passed
+completely yet.

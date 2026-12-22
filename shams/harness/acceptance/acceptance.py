@@ -4,6 +4,7 @@
     python3 acceptance/acceptance.py [output folder]        (from shams/harness; about 2-4 minutes)
 
 It builds the harness, runs programs whose answer is known, and prints PASS, FAIL or SKIP per line:
+  - before running: the compiler kept all the arithmetic of the test programs
   - 5 runs of workload.c under pmurun and 5 runs of checkpoints_example.c (pass 1)
   - 1 run of demo.c (front end), 1 run of workload.c per detail pass, 2 board-only runs of an -O3 build
 SKIP: the board does not have the counter the line needs. Exit code 0 only if nothing FAILED.
@@ -36,6 +37,18 @@ def build(out, name, sources, flags=("-O2",)):
     exe = os.path.join(out, name)
     subprocess.check_call(["gcc"] + list(flags) + [os.path.join(CODE, s) for s in sources] + ["-o", exe, "-pthread", "-lm"])
     return exe
+
+
+FP_MULTIPLY = re.compile(r"^\s+(?:v?fn?m(?:add|sub|ul|la|ls)\S*|v?mul[sp][sd]|vfn?m\S+|vn?m(?:ul|la|ls)\.f\S+)\s", re.M)
+
+
+def multiplies(source, function=None, flags=("-O2",)):
+    """floating-point multiplies (alone or fused with an add) in the machine code of one function, or of the whole file"""
+    asm = subprocess.check_output(["gcc"] + list(flags) + ["-S", "-o", "-", os.path.join(CODE, source)], universal_newlines=True)
+    if function:
+        m = re.search(r"^%s:(.*?)^\s+\.size\s+%s," % (function, function), asm, re.M | re.S)
+        asm = m.group(1) if m else ""
+    return len(FP_MULTIPLY.findall(asm))
 
 
 def run(out, tag, cmd, **env):
@@ -81,7 +94,12 @@ def main():
     chk = build(out, "checkpoints", ["pmu.c", "checkpoints_example.c"])
     demo = build(out, "demo", ["pmu.c", "demo.c"])
 
-    say("running (output in %s) ..." % out)
+    say("-- test programs: the compiler kept all the arithmetic --")
+    for source, function, want in (("workload.c", "compute", 4), ("demo.c", "arithmetic", 4), ("checkpoints_example.c", None, 3)):
+        n = multiplies(source, function)
+        check(n == want, "%s: %d fp multiplies per pass" % (source + (" " + function + "()" if function else ""), want), "%d in the machine code" % n)
+
+    say("\nrunning (output in %s) ..." % out)
     w = [run(out, "workload%d" % (i + 1), [pmurun, workload]) for i in range(RUNS)]
     c = [run(out, "checkpoints%d" % (i + 1), [chk]) for i in range(RUNS)]
     texts = [t for t, _ in w + c]

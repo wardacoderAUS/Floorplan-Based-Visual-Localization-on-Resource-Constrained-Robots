@@ -40,7 +40,7 @@ static volatile uint64_t sink;
 static uint32_t *buf; static size_t words;
 
 static void compute(void) {                           /* 4 independent float chains */
-    float a = 1, b = 2, c = 3, d = 4;
+    float a = 5, b = 2, c = 3, d = 4;                  /* not 1: 1 * 0.9999 + 0.0001 = 1, and the compiler removes that chain */
     for (long i = 0; i < 40000000L / SCALE; i++) {
         a = a * 0.9999f + 1e-4f; b = b * 0.9999f + 1e-4f; c = c * 0.9999f + 1e-4f; d = d * 0.9999f + 1e-4f;
     }

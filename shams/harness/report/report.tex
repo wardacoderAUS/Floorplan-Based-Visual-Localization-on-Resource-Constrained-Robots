@@ -327,7 +327,7 @@ main & starts the threads and waits for them & none & few instructions & WAITING
 
 \begin{lstlisting}[caption={Thread bodies of the validation program (\code{workload.c}); \code{SCALE} reduces work on microcontrollers.},label={lst:work}]
 static void compute(void) {
-  float a = 1, b = 2, c = 3, d = 4;
+  float a = 5, b = 2, c = 3, d = 4;
   for (long i = 0; i < 40000000L / SCALE; i++) {
     a = a*0.9999f + 1e-4f;  b = b*0.9999f + 1e-4f;
     c = c*0.9999f + 1e-4f;  d = d*0.9999f + 1e-4f;
@@ -359,7 +359,7 @@ static void sleeper(void) {
 }
 \end{lstlisting}
 
-\paragraph{\code{compute}.} Four independent chains let the floating-point unit work in parallel, while each chain waits on its own previous result. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE\,/\,waiting on results.
+\paragraph{\code{compute}.} Four independent chains let the floating-point unit work in parallel, while each chain waits on its own previous result. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE\,/\,waiting on results. No chain may start at 1: $1\times0.9999+0.0001=1$ in single precision, so the compiler replaces such a chain by a constant.
 
 \paragraph{\code{rand-mem} and \code{seq-mem}.} Random reads defeat prefetching, so almost every load misses at every level and pays the latency of main memory; consecutive iterations are independent, so on out-of-order cores several misses are in flight and part of the latency is hidden. Sequential reads fetch one line per sixteen loads, and prefetchers fetch ahead, so most of their latency should be hidden and issue should dominate. Together they test the miss counters, the prices and the memory range.
 
@@ -583,7 +583,7 @@ Two of our expectations were also wrong. The section that fills a new table spen
 ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes at every start; the front-end counters of the corrected version and runs without address randomisation will test this.
 
 \subsection{State of the corrected version}
-The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. It has not yet passed the acceptance test on a real board, so no corrected results are given.
+The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. On the Raspberry Pi~5 the first acceptance run passed 32 of 33 checks. The remaining one expected 160 million floating-point operations in \code{compute} and measured 120 million. The harness was right: the compiler had removed one of the four chains, which started at 1 and never changed. The test programs were corrected, and the acceptance test now also checks their machine code. It has to be repeated on the board, so no corrected results are given.
 
 \section{Evaluation plan}
 On each target board the acceptance test is run first. Then the harness is run alone (the board diagnosis), with the validation program, and with ORB-SLAM3, per thread and per function. For each board we will report:

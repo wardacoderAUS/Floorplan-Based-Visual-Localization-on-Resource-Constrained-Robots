@@ -20,7 +20,7 @@ static uint32_t *build_table(size_t n) {                  /* first use of new me
     return t;
 }
 static double crunch(int n) {                              /* arithmetic part */
-    double a = 1, b = 2;
+    double a = 5, b = 2;                               /* not 1: see compute() in workload.c */
     for (int i = 0; i < n; i++) { a = a * 0.999999 + 1e-6; b = b * 0.999999 + a * 1e-7; }
     return a + b;
 }

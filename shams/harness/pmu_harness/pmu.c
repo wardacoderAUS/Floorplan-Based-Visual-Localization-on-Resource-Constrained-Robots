@@ -514,13 +514,15 @@ static void busy_loop(long n) {     /* 8 independent adds: no memory, nothing to
     sink = a ^ b ^ c ^ d ^ e ^ f ^ g ^ h;
 #endif
 }
-#if defined(__x86_64__)                 /* keep the value in an FP register, untouched */
+#if defined(__x86_64__)                 /* keep the value in the register it is computed in */
 #  define FP_REG "+x"
 #elif defined(__riscv) && defined(__riscv_flen)
 #  define FP_REG "+f"
+#elif defined(__riscv)                  /* no separate FP registers: floats are in the integer ones */
+#  define FP_REG "+r"
 #endif
 static void fp_chain(long n) {      /* one chain: each floating-point op needs the previous result */
-    float a = 1, m = 0.9999f, p = 1e-4f;
+    float a = 5, m = 0.9999f, p = 1e-4f;       /* not 1: 1 * m + p = 1, and the loop could be removed */
 #if defined(__aarch64__)
     __asm__ volatile("1: fmadd %s0,%s0,%s2,%s3\n subs %1,%1,#1\n b.ne 1b\n" : "+w"(a), "+r"(n) : "w"(m), "w"(p) : "cc");
 #else

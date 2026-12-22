@@ -9,7 +9,7 @@ that results can be compared and checked.
 |---|---|
 | `run_linux.sh` | On any Linux machine (Raspberry Pi 5, Jetson Nano, a laptop, or Linux in Docker): records the conditions, runs the acceptance test and stops if it fails, then N runs each of the board check, `workload.c` under `pmurun` and `checkpoints_example.c`, and one run per further group of counters; saves everything in `experiments/<board>/test-programs/` |
 | `conditions.sh` | What is recorded about the machine before and after, and the rule that no result is overwritten; used by `run_linux.sh` and `run_orbslam3.sh` |
-| `compare_tries.py` | Puts the results of two tries side by side: times, labels, categories, raw counts, prices; reads the format of the first try and the current one |
+| `compare_tries.py` | Puts the results of two tries side by side: times, labels, categories, raw counts, prices; reads the format of the first try and the current one, and says where the test programs themselves differ |
 | `../acceptance/acceptance.py` | The acceptance test on its own |
 | `../orbslam3/setup_orbslam3.sh`, `update_harness.sh`, `get_euroc.py`, `run_orbslam3.sh`, `analyse_orbslam3.py` | ORB-SLAM3: build with checkpoints (fixed commit); put a new version of the harness into it; download EuRoC MH_01_easy; run whole-program (per thread) and with checkpoints (per function); tables, figures and trajectory accuracy |
 | `run_mac_docker.sh` | On a Mac: records the Mac's details, then runs `run_linux.sh` inside a Linux container (Docker image `gcc:14`) |

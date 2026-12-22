@@ -9,24 +9,25 @@ Line numbers: *before* = `archived/harness-first-try/harness/pmu_harness/pmu.c`,
 [`../reproducibility/compare_tries.py`](../reproducibility/compare_tries.py).
 
 **State.** The current method was checked on recorded and made-up counts (`tests/`), and the Linux counter code on emulated Cortex-A57
-and Cortex-A76 boards (kernels 6.12 and 4.9; the emulator provides cycles and instructions only). **No real board has confirmed it
-yet**: [`../acceptance/`](../acceptance/) decides that.
+and Cortex-A76 boards (kernels 6.12 and 4.9; the emulator provides cycles and instructions only). On the Raspberry Pi 5 the
+first acceptance run passed 32 of 33 lines; the error was in a test program, not in the harness ([below](#the-first-acceptance-run)). **The
+harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
 
 ## Overview
 
 | # | We used to | Now we | Before (line) | Now (line) | Checked by |
 |---|---|---|---|---|---|
 | 1 | scale the total since the start, subtract unsigned | judge each window by itself, signed | `perf_value` 299, `sub` 400 | `sub` 470 | `tests/` windows; acceptance: no wrapped count |
-| 2 | open 8 counters on 6 places and let them take turns | open groups that fit, one per run | `counters_open` 343 | `group_open` 416, `plan_passes` 709 | acceptance: no counter took turns |
-| 3 | fit all miss prices at once; set negative ones to 0 | find one level at a time, twice; refuse prices that make no sense | `fit_costs` 489 | `solve_levels` 753, `find_prices` 823 | `tests/` prices; acceptance: prices stable |
-| 4 | MEMORY = min(misses x price, all back-end stalls) | MEMORY = a range below the back-end stalls | `explain` 664 | `explain` 1093 | `tests/`; acceptance: `rand-mem`, `lookup` |
-| 5 | show waiting for arithmetic as STALLED | call the back-end stalls that are not memory *waiting on results* | `explain` 664 | `explain` 1093 | acceptance: `compute` (thread and checkpoint) |
-| 6 | open an event if the kernel lists it | test every event on loops with known answers | `arm_has` 306 | `test_one` 658 | acceptance: fp operations |
-| 7 | charge every miss at every level | charge only the program's own, nested misses | `explain` 664 | `explain` 1122 | `tests/` `seq-mem` |
+| 2 | open 8 counters on 6 places and let them take turns | open groups that fit, one per run | `counters_open` 343 | `group_open` 416, `plan_passes` 711 | acceptance: no counter took turns |
+| 3 | fit all miss prices at once; set negative ones to 0 | find one level at a time, twice; refuse prices that make no sense | `fit_costs` 489 | `solve_levels` 755, `find_prices` 825 | `tests/` prices; acceptance: prices stable |
+| 4 | MEMORY = min(misses x price, all back-end stalls) | MEMORY = a range below the back-end stalls | `explain` 664 | `explain` 1095 | `tests/`; acceptance: `rand-mem`, `lookup` |
+| 5 | show waiting for arithmetic as STALLED | call the back-end stalls that are not memory *waiting on results* | `explain` 664 | `explain` 1095 | acceptance: `compute` (thread and checkpoint) |
+| 6 | open an event if the kernel lists it | test every event on loops with known answers | `arm_has` 306 | `test_one` 660 | acceptance: fp operations |
+| 7 | charge every miss at every level | charge only the program's own, nested misses | `explain` 664 | `explain` 1124 | `tests/` `seq-mem` |
 | 8 | write calibration loops in C | write them in assembly on 64-bit Arm | `busy_loop` 448 | `busy_loop` 503 | acceptance: peak speed the same |
 | 9 | count instruction and data misses of the ESP32-P4 together | keep them apart | `counters_read` (ESP) | `group_read` (ESP) 182 | stand-in headers only |
 | 10 | print 0 for what was not measured | print `n/m` | `print_tables` | `NM` | `tests/`: calibration failed |
-| 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 802 | - |
+| 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 804 | - |
 | 12 | trust the output | run an acceptance test before any experiment | - | [`../acceptance/`](../acceptance/) | - |
 
 ## 1. Counting a section
@@ -131,10 +132,58 @@ missed level 1); the extra lines only raise the upper end of the MEMORY range.
 
 ## What did not change
 
-Finding threads (`ptrace`), running / preempted / blocked, checkpoints and their API, the pointer chase, `workload.c`'s work, ORB-SLAM3's 16
-sections, the dataset and the way accuracy is computed. These results of the first try can be compared directly.
+Finding threads (`ptrace`), running / preempted / blocked, checkpoints and their API, the pointer chase, ORB-SLAM3's 16 sections, the dataset and
+the way accuracy is computed. These results of the first try can be compared directly. The test programs are the same except for one chain of
+arithmetic, explained next.
+
+## The first acceptance run
+
+Raspberry Pi 5, commit `2541d6d`: 32 lines passed, 1 failed, none skipped.
+
+| | |
+|---|---|
+| **Expected** | `compute`: 160 M floating-point operations (40 M passes x 4 chains) |
+| **Measured** | 120 M |
+| **Which one is wrong?** | the expected value. **The harness counted correctly** |
+
+**Cause.** Chain `a` started at 1. In `float`, 1 x 0.9999 + 0.0001 is exactly 1, so `a` never changes, and the compiler replaces it by the constant
+1. The program does three chains, not the four in its source code.
+
+**How it was found and checked**
+- The machine code (GCC 13.3 and 14.2 for 64-bit Arm, `-O1` to `-O3`) has three multiply-adds in the loop. 3 x 40 M = 120 M. With `a = 5` it has four.
+- The first try had measured it too: 5.0 instructions per pass, which is three multiply-adds and two for the loop. Nobody compared this number with
+  the source code then.
+- The same start value was in two more programs. `demo.c` also lost one chain of four. `checkpoints_example.c` kept one operation per pass of three.
+
+**What changed**
+
+| File | Change |
+|---|---|
+| `workload.c`, `demo.c`, `checkpoints_example.c` | chain `a` starts at 5 |
+| `../acceptance/acceptance.py` | before running, counts the multiplies in the machine code of the three programs (4, 4 and 3 per pass). The old sources give 3, 3 and 1, so this check would have found the error |
+| `pmu.c`, `fp_chain` (line 524) | starts at 5 too, and the value is kept in its register on RISC-V cores without separate floating-point registers |
+
+**The calibration loop in `pmu.c`** had the same start value. On the Raspberry Pi 5 it was not affected: the 64-bit Arm loop is written in assembly.
+On x86-64 and on RISC-V with floating-point registers (ESP32-P4) a barrier prevents the shortcut. On RISC-V without them there was no barrier, and
+the whole loop was removed (seen in the machine code of Clang 18, not on a board). The time to wait for a floating-point result would have
+been measured on an empty loop there. This is corrected.
+
+The expected value was not changed to 120 M, because the program would then depend on what a compiler happens to remove.
+
+**Effect on the results of the first try: none on its conclusions.** `compute` still has no memory access and still waits for arithmetic, 4.00 cycles
+per pass. For the comparison of both tries:
+
+| Per pass | First try | Now |
+|---|---|---|
+| `compute`, `shared1..3` | 3 fp operations, 5 instructions, 4.00 cycles (measured) | 4 fp operations, 6 instructions (machine code); about 4 cycles (expected) |
+| checkpoint `compute` | 1 fp operation, 3 instructions (machine code) | 3 fp operations, 5 instructions (machine code); about 4 cycles (expected) |
+
+**Lesson:** a program with a known answer is only known after looking at its machine code.
 
 ## Still open
+
+- **The label of `compute` may be close to the border.** It is *waiting on results* while the back-end stalls are more than half of the cycles; the
+  first try measured 56.2% with three chains. What to expect with four is in [`../acceptance/README.md`](../acceptance/README.md).
 
 - **`orb-extract` has two speeds**, 14.5 or 12.4 ms, fixed for a whole run, with the same instructions and fewer back-end stalls in the slow runs.
   Hypothesis: placement of code and data in memory. Test: FRONT-END in pass 1, instruction-cache and page-walk counts in the detail passes, and

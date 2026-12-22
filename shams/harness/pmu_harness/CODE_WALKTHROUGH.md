@@ -163,7 +163,7 @@ If the kernel does not record time waiting to run, `delay` is −1 and WAITING i
 
 | Thread | Code | Expected |
 |---|---|---|
-| `compute` | 4 independent float chains `a = a*0.9999 + 1e-4` | COMPUTE / waiting on results |
+| `compute` | 4 independent float chains `a = a*0.9999 + 1e-4`; none may start at 1, which would stay 1 and be removed by the compiler | COMPUTE / waiting on results |
 | `rand-mem` | `buf[x % words]`, `x` from a linear congruential generator | MEMORY / off-chip |
 | `seq-mem` | sum every word of the buffer, 8 times | COMPUTE / issue, some MEMORY |
 | `sleeper` | 50 × (sleep 2 ms + small loop) | WAITING / blocked |

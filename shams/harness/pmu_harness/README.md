@@ -352,4 +352,5 @@ cd gap && cmake -B build && cmake --build build --target run
 ```
 
 **Status.** The Linux version was run on emulated Cortex-A57 and Cortex-A76 boards (kernels 6.12 and 4.9) and on x86-64.
-The ESP32-P4 and GAP9 sections were compiled against stand-in headers only. No real board has confirmed this code yet.
+The ESP32-P4 and GAP9 sections were compiled against stand-in headers only. On the Raspberry Pi 5 the
+first acceptance run passed 32 of 33 lines and has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).

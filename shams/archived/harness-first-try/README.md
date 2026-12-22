@@ -195,6 +195,11 @@ output is [`proof/check_results_output.txt`](proof/check_results_output.txt).
 | 9 | one price per miss | a single read from 64 MB takes 274 cycles, but `rand-mem` spends 37 cycles per read | about 7 reads overlap, so misses x price is about 7 times too much |
 | 10 | peak speed 2.9 or 3.1 instructions per cycle | it is a property of the core | it cannot depend on the program |
 
+**Found later:** `compute` and `shared1..3` ran three chains, not the four in the source code, and the checkpoint `compute` one operation per pass. The
+compiler had removed a chain that starts at 1 and stays 1. The sign was in these results: 5.0 instructions per pass, which is three
+multiply-adds and two for the loop. The conclusions above do not change, because the programs still only wait for arithmetic. Details:
+[`CHANGES.md`](../../harness/pmu_harness/CHANGES.md#the-first-acceptance-run).
+
 ## 7. Proof and causes
 
 [`proof/prove_errors.c`](proof/prove_errors.c) calls the functions of the **unmodified** `pmu.c` with inputs whose right answer is
