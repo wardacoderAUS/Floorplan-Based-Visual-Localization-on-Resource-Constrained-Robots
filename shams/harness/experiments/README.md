@@ -1,45 +1,67 @@
 # Experiments
 
-Every run of the harness on a machine gets its own folder here, so that results are never
-overwritten and every number in the report can be traced back to its raw output.
+One folder per board, named after the board, with the same subfolders on every board. Results are never overwritten, and
+every number in a README or in the report can be traced to a raw file here.
 
-## Experiments so far
+## Boards
 
-| Folder | Machine | Counters | What it tested | Status |
+| Folder | Board | Counters | What was run | Status |
 |---|---|---|---|---|
-| [`01-laptop-macbook-air-docker`](01-laptop-macbook-air-docker/) | MacBook Air, Linux in Docker | none | thread discovery, running / preempted / blocked, memory tiers, missing-counter handling | done |
-| `02-raspberry-pi-5` | Raspberry Pi 5 (Cortex-A76) | full | board only, test program, checkpoints | planned |
-| `03-jetson-orin-nano` | Jetson Orin Nano (Cortex-A78AE) | full | board only, test program, checkpoints | planned |
-| `04-raspberry-pi-5-orbslam3` | Raspberry Pi 5 | full | ORB-SLAM3 (EuRoC MH_01, monocular): per thread, per function | planned |
-| `05-jetson-orin-nano-orbslam3` | Jetson Orin Nano | full | ORB-SLAM3 (EuRoC MH_01, monocular): per thread, per function | planned |
-| `06-esp32-p4` | ESP32-P4 | cycles, instructions, L1/L2 | microcontroller path (`pmu_profile`, checkpoints) | planned |
-| `07-gap9` | GAP9 | cycles, instructions | single-core path | planned |
+| [`laptop/`](laptop/) | MacBook Air, Linux in Docker | none | test program: finding threads, running / preempted / blocked, memory latencies | done |
+| `raspberry-pi-5/` | Raspberry Pi 5 (Cortex-A76) | cycles + 6 | test programs, ORB-SLAM3 | runs of the current harness pending; the first try is complete in [`archived/harness-first-try/`](../../archived/harness-first-try/) |
+| `jetson-nano/` | Jetson Nano (Cortex-A57) | cycles + 6, no stall counters | test programs, ORB-SLAM3 | planned |
+| `esp32-p4/` | ESP32-P4 | cycles, instructions, cache line fills | test programs | planned |
+| `gap9/` | GAP9 | cycles + 1 | test programs | planned |
 
-## What each experiment folder contains
+A folder is created when it has results, not before.
 
-| File | What it is |
-|---|---|
-| `README.md` | purpose, setup, exact commands, results tables, analysis |
-| `raw/output.txt` (or `output.txt`) | the complete, unedited output of every run |
-| `1-board-only/` | harness only, no program: the hardware diagnosis (counters, prices, memory tiers, counter scope) |
-| `2-test-program/` | the test program `workload.c` under `pmurun`: `output.txt`, `run<i>.csv` |
-| `3-checkpoints/` | `checkpoints_example.c`: each part of one program, `output.txt`, `run<i>.csv` |
-| `system.txt` (and `host.txt` on a Mac) | the conditions of the run: OS, kernel, CPU, cores, frequency governor, counters available, compiler, temperatures before and after |
-| `summary.csv` | per-thread numbers over the runs (mean, min, max) |
-| figures | plots used in the README and the report |
+## Layout of a board
 
-## How to add an experiment
-
-From the `harness/` folder:
-
-```bash
-bash reproducibility/run_linux.sh raspberry-pi-5 3        # on a Linux board
-bash reproducibility/run_mac_docker.sh macbook-air 3      # on a Mac
+```
+<board>/
+  README.md                   what we expected, results, analysis, comparison with the first try
+  test-programs/              acceptance test, board check, workload.c, checkpoints_example.c
+  orbslam3/                   ORB-SLAM3 on EuRoC MH_01_easy
 ```
 
-The script creates `experiments/<date>-<name>/` with `system.txt` and the three pass folders.
-For ORB-SLAM3: `OUT=experiments/04-raspberry-pi-5-orbslam3 bash orbslam3/run_orbslam3.sh raspberry-pi-5
-<MH_01_easy folder> 3`, then `python3 orbslam3/analyse_orbslam3.py <experiment folder> <MH_01_easy folder>`
-for the tables, figures and accuracy (see `../orbslam3`). Otherwise rename
-the folder with the next number (for example `02-raspberry-pi-5`), and add a `README.md`
-following experiment 01. See [`../reproducibility`](../reproducibility/) for the full procedure.
+This folder holds the results of the current harness. Earlier tries, with their own results and logs, are in
+[`shams/archived/`](../../archived/). To put two tries side by side:
+
+```bash
+python3 reproducibility/compare_tries.py ../archived/harness-first-try/results/test-programs \
+  experiments/raspberry-pi-5/test-programs experiments/raspberry-pi-5/first-try-vs-now-test-programs.md
+```
+
+| In `test-programs/` | What it is | Made by |
+|---|---|---|
+| `system.txt` | conditions before and after: OS, CPU, page size, governor, clocks, temperature, throttling, swap | `reproducibility/conditions.sh` |
+| `code-used.txt` | commit and checksums of the code that made the result; `code-uncommitted.diff` if anything was not committed | `reproducibility/conditions.sh` |
+| `sweep*.csv` (in every part) | the raw calibration: cycles and misses per read for every buffer size, both sweeps | `save_sweep` in `pmu.c` |
+| `acceptance/acceptance.txt` | PASS / FAIL per line; the runs behind it are beside it | `acceptance/acceptance.py` |
+| `1-board-only/` | the harness alone: working counters, prices, memory levels | `pmurun` |
+| `2-test-program/` | `workload.c`, unchanged, every thread explained | `pmurun ./workload` |
+| `3-checkpoints/` | `checkpoints_example.c`, each part explained | `checkpoints_example.c` |
+
+| In `orbslam3/` | What it is | Made by |
+|---|---|---|
+| `1-whole-program/`, `2-checkpoints/` | per thread / per section; output, CSVs, trajectories | `orbslam3/run_orbslam3.sh` |
+| `results.md`, `summary.csv`, `fig_*.png` | tables, medians and ranges, figures | `orbslam3/analyse_orbslam3.py` |
+
+In each part, `output.txt` and `run<i>.csv` belong to pass 1 (the split of the time); `detail.txt` and `pass<p>.csv` to the
+further groups of counters (instruction mix, front end).
+
+## Adding a result
+
+```bash
+cd shams/harness
+bash reproducibility/run_linux.sh raspberry-pi-5 5                        # -> raspberry-pi-5/test-programs/
+bash orbslam3/run_orbslam3.sh raspberry-pi-5 ~/datasets/MH_01_easy 5      # -> raspberry-pi-5/orbslam3/
+python3 orbslam3/analyse_orbslam3.py experiments/raspberry-pi-5/orbslam3 ~/datasets/MH_01_easy
+```
+
+Both scripts stop if the folder already holds a result: archive the old try first (`shams/archived/README.md`), or give another folder with
+`OUT=`. The full procedure is in [`../reproducibility/`](../reproducibility/).
+
+Each README states, in this order: what we wanted to know and expected; setup and commands; results, traced to the raw files;
+whether the numbers make sense and compared with what; why, with the alternatives considered; what we decided. Statements are
+marked measured, inferred or hypothesis.

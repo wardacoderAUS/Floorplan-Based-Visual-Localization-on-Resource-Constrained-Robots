@@ -1,5 +1,5 @@
 /* pmu.h - explain where the time goes, in any program, on any board.
- * Same source on Linux boards (Raspberry Pi 5, Jetson Orin Nano), ESP32-P4 (ESP-IDF) and
+ * Same source on Linux boards (Raspberry Pi 5, Jetson Nano), ESP32-P4 (ESP-IDF) and
  * GAP9 (GAP SDK / PMSIS).
  *
  * Three ways to use it:
@@ -13,7 +13,12 @@
  *        pmu_checkpoint(NULL);       (end the last part)
  *      The first call runs the hardware sweep; on Linux the report prints when the program exits
  *      (on microcontrollers, and at any time, call pmu_report()). PMU_CSV=results.csv also
- *      saves a CSV. */
+ *      saves a CSV.
+ *      A name starting with "device:" marks a wait for a GPU, accelerator or DMA transfer, so
+ *      that polling it is reported as WAITING and not as COMPUTE.
+ *
+ * A core has few counters (6 on the Raspberry Pi 5). They are used in groups that fit, one per
+ * run: PMU_PASS=1 (default) splits the time into causes, PMU_PASS=2,3,... add details.     */
 #ifndef PMU_H
 #define PMU_H
 #include <stddef.h>

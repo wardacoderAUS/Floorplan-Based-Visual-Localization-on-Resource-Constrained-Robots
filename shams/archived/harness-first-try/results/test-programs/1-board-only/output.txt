@@ -1,0 +1,15 @@
+########## run 1 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.88 instructions/cycle | L1 miss +113.0 cycles | L2 miss +0.0 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.0ns | T3 RAM 4096KB=67.6ns RAM 16384KB=100.2ns RAM 65536KB=114.1ns
+########## run 2 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.88 instructions/cycle | L1 miss +0.0 cycles | L2 miss +0.0 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.3ns | T3 RAM 4096KB=67.0ns | T4 RAM 16384KB=102.2ns RAM 65536KB=114.1ns
+########## run 3 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.87 instructions/cycle | L1 miss +0.0 cycles | L2 miss +180.3 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.7ns | T3 RAM 4096KB=67.2ns | T4 RAM 16384KB=100.7ns RAM 65536KB=113.7ns

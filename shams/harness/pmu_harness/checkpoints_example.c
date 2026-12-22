@@ -1,8 +1,9 @@
 /* checkpoints_example.c - how to diagnose PARTS of a program with checkpoints.
  * The program has two very different parts, like a real application:
- *   "init"    builds a large table in memory  (expected: MEMORY)
- *   "compute" does arithmetic on a few numbers (expected: COMPUTE)
- *   "lookup"  is called many times, inside the loop (expected: MEMORY, per call)
+ *   "init"    fills a large new table: the OS has to provide every page of it on first use
+ *             (expected: SYSTEM / page faults, then COMPUTE and MEMORY for the filling)
+ *   "compute" does arithmetic on a few numbers (expected: COMPUTE / waiting on results)
+ *   "lookup"  is called many times, inside the loop (expected: MEMORY / off-chip)
  * Nothing else in the program changes: only the pmu_ calls are added.
  * Build: gcc -O2 -pthread checkpoints_example.c pmu.c -o checkpoints_example -lm  */
 #include "pmu.h"
@@ -12,7 +13,7 @@
 
 static volatile uint64_t sink;
 
-static uint32_t *build_table(size_t n) {                  /* memory-heavy part */
+static uint32_t *build_table(size_t n) {                  /* first use of new memory */
     uint32_t *t = malloc(n * sizeof *t);
     if (!t) return NULL;
     for (size_t i = 0; i < n; i++) t[i] = (uint32_t)(i * 2654435761u);
@@ -46,6 +47,6 @@ int main(void) {
         pmu_stop("lookup");
     }
     free(t);
-    printf("\nexpected: init=MEMORY  compute=COMPUTE  lookup=MEMORY (30 runs)\n");
+    printf("\nexpected: init=SYSTEM/page faults  compute=COMPUTE/waiting on results  lookup=MEMORY/off-chip (30 runs)\n");
     return 0;                                              /* report printed at exit */
 }

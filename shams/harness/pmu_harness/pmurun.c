@@ -1,7 +1,8 @@
 /* pmurun - profile a Linux board, or any program on it, unchanged:
- *     ./pmurun                      board only: hardware sweep (counters, prices, memory tiers)
+ *     ./pmurun                      board only: which counters work, prices, memory levels
  *     ./pmurun ./program [args]     the program: every thread it creates, explained
  * PMU_CSV=file.csv also saves the per-thread results as CSV.
+ * PMU_PASS=2 (3, ...) counts the next group of counters: details, in a separate run.
  * PMU_OFF=1 is passed to the program only (its own checkpoints, if any, then do nothing);
  * pmurun itself always measures. */
 #define _GNU_SOURCE

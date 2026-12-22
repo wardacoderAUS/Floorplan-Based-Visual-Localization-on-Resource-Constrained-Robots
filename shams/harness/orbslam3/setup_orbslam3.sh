@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup_orbslam3.sh - install and build ORB-SLAM3 with the harness checkpoints
-# (Raspberry Pi 5 with Raspberry Pi OS 64-bit, or Jetson Orin Nano with JetPack / Ubuntu 22.04).
+# (Raspberry Pi 5 with Raspberry Pi OS 64-bit, or another 64-bit Arm Linux board; tested on Ubuntu 24.04 and Raspberry Pi OS).
 #
 #   usage:  bash orbslam3/setup_orbslam3.sh [jobs]      (from shams/harness; jobs default 2)
 #

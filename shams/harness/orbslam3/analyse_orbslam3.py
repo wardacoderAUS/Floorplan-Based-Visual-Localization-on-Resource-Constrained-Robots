@@ -6,7 +6,8 @@
 
 One experiment (the folder written by run_orbslam3.sh):
   results.md        tables for the README: threads (1-whole-program), sections per thread
-                    (2-checkpoints), bottleneck of each thread, tracking time, accuracy
+                    (2-checkpoints), instruction mix and front end (detail passes), bottleneck
+                    of each thread, tracking time, accuracy, quality of the counts
   summary.csv       every thread and section: median, min and max over the runs
   fig_threads.png   where each thread's time went (whole program)
   fig_sections.png  where each section's time went (checkpoints)
@@ -15,19 +16,21 @@ Accuracy (needs the dataset folder, for mav0/state_groundtruth_estimate0/data.cs
   (rotation, translation, scale) alignment, as usual for monocular SLAM. The ground truth
   (body frame) is moved to the camera with cam0/sensor.yaml, as in ORB-SLAM3's evaluation.
 
-Two experiments (--compare): comparison.md and fig_compare.png in the first folder's parent.
+Two experiments (--compare): comparison.md and fig_compare.png beside the two board folders.
 
 Numbers: each run<i>.csv row is the average per call of a section; a table cell is the
-median over the runs (min-max in summary.csv). Needs numpy; matplotlib for the figures.
+median over the runs (min-max in summary.csv). "n/m" = not measured. Needs numpy; matplotlib for
+the figures. Reads the CSVs of the current harness; results of the first try (STALLED /
+KERNEL columns) are read by ../../archived/harness-first-try/harness/orbslam3/analyse_orbslam3.py.
 """
 import csv, glob, os, re, statistics, sys
 from collections import Counter, defaultdict
 
 import numpy as np
 
-CATS = ["compute_pct", "memory_pct", "stalled_pct", "kernel_pct", "waiting_pct"]
-CAT_NAMES = ["COMPUTE", "MEMORY", "STALLED", "KERNEL", "WAITING"]
-COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]   # fixed categorical order
+CATS = ["compute_pct", "memory_pct", "frontend_pct", "system_pct", "waiting_pct", "unexplained_pct"]
+CAT_NAMES = ["COMPUTE", "MEMORY", "FRONT-END", "SYSTEM", "WAITING", "UNEXPLAINED"]
+COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#b8bcc2"]   # fixed categorical order
 THREADS = ["Tracking", "LocalMapping", "LoopClosing", "library threads"]
 # sections in the order of the program; parent = the section that contains it
 ORDER = {
@@ -74,7 +77,7 @@ def combine(rows):
         vals = [r[k] for r in rows if isinstance(r.get(k), float)]
         if not vals:
             out[k] = None
-        elif k.endswith("_pct") or k in ("overlap",):
+        elif k.endswith("_pct"):
             out[k] = sum((r[k] or 0) * (r["time_ms"] or 0) for r in rows) / t
         else:
             out[k] = sum(vals)
@@ -96,14 +99,17 @@ def median_rows(per_run):
     return med, lo, hi
 
 
-def load_mode(folder):
+def load_mode(folder, pattern="run*.csv"):
     """{key: [row per run]}; key = thread (whole program) or (thread, section) (checkpoints)"""
     data = defaultdict(list)
-    files = sorted(glob.glob(os.path.join(folder, "run*.csv")),
+    files = sorted(glob.glob(os.path.join(folder, pattern)),
                    key=lambda p: int(re.findall(r"\d+", os.path.basename(p))[0]))
     for path in files:
         groups, seen = defaultdict(list), set()
         for r in read_csv(path):
+            if "stalled_pct" in r:
+                sys.exit(f"{path} comes from the first try of the harness: "
+                         "use archived/harness-first-try/harness/orbslam3/analyse_orbslam3.py")
             name = base_thread(r["thread"])
             if name == "ALL":                          # pmurun's sum of all threads
                 continue
@@ -226,18 +232,23 @@ def accuracy(exp, dataset):
 
 # ---------------------------------------------------------------- tables
 def f(v, d=1):
-    return "-" if v is None or isinstance(v, str) else f"{v:.{d}f}"
+    return "n/m" if not isinstance(v, (int, float)) else f"{v:.{d}f}"
 
 
-def mem_levels(r):
-    lv = [(r.get("l1_pct") or 0, "L1"), (r.get("l2_pct") or 0, "L2"), (r.get("l3_pct") or 0, "L3*")]
-    tot = sum(v for v, _ in lv)
-    return " / ".join(f"{n} {v / tot * 100:.0f}%" for v, n in lv) if tot > 0 else "-"
+def mem_range(r):
+    lo, hi = r.get("memory_lo_pct"), r.get("memory_hi_pct")
+    return "n/m" if not isinstance(lo, float) or not isinstance(hi, float) else f"{lo:.0f}-{hi:.0f}"
+
+
+def off_chip(r):
+    """share of the memory time that came from main memory"""
+    a, b = r.get("onchip_pct"), r.get("offchip_pct")
+    return f"{100 * b / (a + b):.0f}%" if isinstance(a, float) and isinstance(b, float) and a + b > 0 else "n/m"
 
 
 def hidden_share(r):
-    tot = r.get("mem_total_ms") or 0
-    return f"{100 * (r.get('mem_hidden_ms') or 0) / tot:.0f}%" if tot > 0 else "-"
+    tot, hid = r.get("mem_alone_ms"), r.get("mem_hidden_ms")
+    return f"{100 * hid / tot:.0f}%" if isinstance(tot, float) and isinstance(hid, float) and tot > 0 else "n/m"
 
 
 def why(r):
@@ -245,26 +256,29 @@ def why(r):
     parts = sorted(zip(CATS, CAT_NAMES), key=lambda c: -(r.get(c[0]) or 0))
     k, name = parts[0]
     text = f"{name} {f(r.get(k), 0)}%"
-    if name == "MEMORY" or (r.get("memory_pct") or 0) >= 15:
-        text += f"; memory: {mem_levels(r)}, {hidden_share(r)} of its latency hidden"
     if name == "COMPUTE":
-        text += f" (issue {f(r.get('issue_pct'), 0)}%, arithmetic waits {f(r.get('arith_pct'), 0)}%)"
+        text += f" (issue {f(r.get('issue_pct'), 0)}%, waiting on results {f(r.get('results_pct'), 0)}%)"
+    if name == "MEMORY" or (r.get("memory_pct") or 0) >= 15:
+        text += (f"; memory between {mem_range(r)}%, {off_chip(r)} of it off-chip, "
+                 f"at least {hidden_share(r)} of the misses' latency hidden")
+    if (r.get("frontend_pct") or 0) >= 10 and name != "FRONT-END":
+        text += f"; front end {f(r.get('frontend_pct'), 0)}%"
     return text
 
 
 def thread_table(whole):
     keys = [t for t in THREADS if t in whole] + sorted(k for k in whole if k not in THREADS)
-    out = ["| Thread | time (s) | COMPUTE | MEMORY | STALLED | KERNEL | WAITING | preempted | blocked "
-           "| memory levels | exposed / hidden memory (ms) | label |",
-           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|"]
+    out = ["| Thread | time (s) | " + " | ".join(CAT_NAMES) + " | preempted | blocked "
+           "| memory range | off-chip | label |",
+           "|---|" + "---:|" * 11 + "---|"]
     rows = {}
     for k in keys:
         m, lo, hi = median_rows(whole[k])
         rows[k] = (m, lo, hi)
         n = f" (x{m['n']:.0f})" if (m.get("n") or 1) > 1 else ""
         out.append(f"| {k}{n} | {m['time_ms'] / 1e3:.2f} | " + " | ".join(f(m.get(c)) for c in CATS)
-                   + f" | {f(m.get('preempted_pct'))} | {f(m.get('blocked_pct'))} | {mem_levels(m)} "
-                   f"| {f(m.get('mem_exposed_ms'), 0)} / {f(m.get('mem_hidden_ms'), 0)} | {m['label']} |")
+                   + f" | {f(m.get('preempted_pct'))} | {f(m.get('blocked_pct'))} | {mem_range(m)} "
+                   f"| {off_chip(m)} | {m['label']} |")
     return out, rows
 
 
@@ -275,22 +289,58 @@ def section_tables(cps):
         secs = [s for s in ORDER.get(th, []) if (th, s) in cps]
         secs += sorted(s for (t, s) in cps if t == th and s not in secs)
         out += [f"\n**{th}**\n",
-                "| Section | calls | ms / call | total (s) | COMPUTE | MEMORY | STALLED | KERNEL | WAITING "
-                "| memory levels | hidden memory | label |",
-                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|"]
+                "| Section | calls | ms / call | total (s) | " + " | ".join(CAT_NAMES) +
+                " | memory range | off-chip | hidden | label |",
+                "|---|" + "---:|" * 12 + "---|"]
         for s in secs:
             m, lo, hi = median_rows(cps[(th, s)])
             rows[(th, s)] = (m, lo, hi)
             name = ("&nbsp;&nbsp;" * depth(s)) + s
             out.append(f"| {name} | {m['runs']:.0f} | {f(m['time_ms'], 2)} | {m['total_ms'] / 1e3:.2f} | "
                        + " | ".join(f(m.get(c)) for c in CATS)
-                       + f" | {mem_levels(m)} | {hidden_share(m)} | {m['label']} |")
+                       + f" | {mem_range(m)} | {off_chip(m)} | {hidden_share(m)} | {m['label']} |")
         leaves = [s for s in secs if s not in CONTAINERS]
         if leaves:
             b = max(leaves, key=lambda s: rows[(th, s)][0]["total_ms"])
             busy = sum(rows[(th, s)][0]["total_ms"] for s in secs if s not in PARENT)
             bottlenecks[th] = (b, rows[(th, b)][0], busy)
     return out, rows, bottlenecks
+
+
+def detail_table(folder):
+    """what the further groups of counters add, one run each: pass<p>.csv"""
+    data, n = load_mode(folder, "pass*.csv")
+    if not n:
+        return []
+    cols = [("loads", 100), ("stores", 100), ("int-ops", 100), ("fp-ops", 100), ("simd-ops", 100), ("branches", 100),
+            ("mispredicts", 1000), ("data-walks", 1000), ("L1I-misses", 1000), ("instr-walks", 1000)]
+    out = ["\n### Instruction mix and front end (detail passes: one run per group of counters)",
+           "Loads to branches: % of instructions. The next four: events per 1000 instructions. "
+           "Fetch and mispredicts: % of the section's time (estimates).\n",
+           "| Section | " + " | ".join(c for c, _ in cols) + " | fetch | mispredict time |", "|---|" + "---:|" * (len(cols) + 2)]
+    for th in THREADS:
+        for sec in [x for x in ORDER.get(th, []) if (th, x) in data]:
+            cells = []
+            for c, k in cols:
+                v = [k * r[c] / r["instructions"] for r in data[(th, sec)]
+                     if isinstance(r.get(c), float) and isinstance(r.get("instructions"), float) and r["instructions"] > 0]
+                cells.append(f(v[0], 2 if k == 1000 else 1) if v else "n/m")
+            for c in ("fetch_pct", "mispredict_pct"):
+                v = [r[c] for r in data[(th, sec)] if isinstance(r.get(c), float)]
+                cells.append(f(v[0]) if v else "n/m")
+            out.append(f"| {sec} | " + " | ".join(cells) + " |")
+    return out
+
+
+def quality(exp):
+    """were the counts clean? (columns scaled, lost, backwards of every row)"""
+    out = ["\n### Quality of the counts", "| Mode | rows | windows scaled | lost | backwards |", "|---|---:|---:|---:|---:|"]
+    for mode in ("1-whole-program", "2-checkpoints"):
+        rows = [r for pat in ("run*.csv", "pass*.csv")
+                for p in glob.glob(os.path.join(exp, mode, pat)) for r in read_csv(p)]
+        out.append(f"| {mode} | {len(rows)} | " + " | ".join(f"{sum(r.get(k) or 0 for r in rows):.0f}"
+                                                             for k in ("scaled", "lost", "backwards")) + " |")
+    return out
 
 
 def depth(s):
@@ -331,7 +381,7 @@ def plot_split(rows, labels, title, path, value_fmt):
     ax.spines["bottom"].set_color("#cccccc")
     ax.tick_params(axis="y", length=0)
     ax.set_title(title, fontsize=9, loc="left", color="#191919", pad=22)
-    ax.legend(ncol=5, fontsize=7, frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0),
+    ax.legend(ncol=6, fontsize=7, frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0),
               handlelength=1.2, columnspacing=1.2, borderaxespad=0.2)
     fig.tight_layout()
     fig.savefig(path, bbox_inches="tight")
@@ -344,19 +394,24 @@ def analyse(exp, dataset=None):
     cps, n2 = load_mode(os.path.join(exp, "2-checkpoints"))
     md = [f"<!-- generated by orbslam3/analyse_orbslam3.py from {n1} + {n2} runs -->",
           "### Per thread (1-whole-program: pmurun, checkpoints off)",
-          "Share of each thread's lifetime (%); median of the runs. Memory levels: share of the "
-          "memory time at each level (* shared L3: estimate).\n"]
+          "Share of each thread's lifetime (%); median of the runs. COMPUTE and MEMORY are estimates "
+          "unless the board counts memory stalls; memory range: the least and the most the misses can "
+          "cost; off-chip: share of the memory time spent on main memory.\n"]
     t_lines, t_rows = thread_table(whole) if whole else (["(no data)"], {})
     md += t_lines
     md += ["\n### Per section (2-checkpoints)",
            "Average per call; median of the runs. Indented sections are inside the one above; "
-           "`frame-total` and `track` contain other sections."]
+           "`frame-total` and `track` contain other sections. Hidden: the least share of the misses' "
+           "latency that cost nothing, because they overlapped."]
     s_lines, s_rows, bott = section_tables(cps) if cps else (["(no data)"], {}, {})
     md += s_lines
     md += ["\n### Bottleneck of each thread", "| Thread | section | share of the thread's measured time | why |",
            "|---|---|---:|---|"]
     for th, (s, r, busy) in bott.items():
         md.append(f"| {th} | `{s}` | {100 * r['total_ms'] / busy:.0f}% | {why(r)} |")
+
+    md += detail_table(os.path.join(exp, "2-checkpoints"))
+    md += quality(exp)
 
     md += ["\n### Tracking time per frame (printed by mono_euroc)",
            "| Mode | median (ms) | mean (ms) | runs |", "|---|---:|---:|---:|"]
@@ -393,8 +448,9 @@ def analyse(exp, dataset=None):
     open(os.path.join(exp, "results.md"), "w").write("\n".join(md) + "\n")
 
     # summary.csv: median, min, max of the main fields
-    fields = ["time_ms", "runs", "total_ms"] + CATS + ["issue_pct", "arith_pct", "l1_pct", "l2_pct", "l3_pct",
-              "preempted_pct", "blocked_pct", "explained_pct", "mem_total_ms", "mem_exposed_ms", "mem_hidden_ms"]
+    fields = ["time_ms", "runs", "total_ms"] + CATS + ["issue_pct", "results_pct", "onchip_pct", "offchip_pct",
+              "memory_lo_pct", "memory_hi_pct", "faults_pct", "preempted_pct", "blocked_pct",
+              "mem_alone_ms", "mem_exposed_ms", "mem_hidden_ms"]
     with open(os.path.join(exp, "summary.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["mode", "thread", "section", "nruns"] + [f"{x}_{s}" for x in fields for s in ("median", "min", "max")]
@@ -422,7 +478,10 @@ def analyse(exp, dataset=None):
 
 # ---------------------------------------------------------------- two boards
 def compare(a, b):
-    na, nb = os.path.basename(a.rstrip("/")), os.path.basename(b.rstrip("/"))
+    def board(path):                                  # experiments/<board>/orbslam3 -> <board>
+        parts = os.path.abspath(path).split(os.sep)
+        return parts[-2] if parts[-1] == "orbslam3" and len(parts) > 1 else parts[-1]
+    na, nb = board(a), board(b)
     ra, rb = analyse(a), analyse(b)
     md = [f"### {na} vs {nb}", "",
           f"| Thread / section | {na} ms/call | {nb} ms/call | ratio | {na} label | {nb} label |",
@@ -438,7 +497,9 @@ def compare(a, b):
         md.append(f"| {k[0]}: {k[1]} | {f(m['time_ms'], 2)} | {f(mb['time_ms'], 2)} | "
                   f"{m['time_ms'] / mb['time_ms']:.2f} | {m['label']} | {mb['label']} |" if mb["time_ms"] else "")
     md += ["", "Ratio > 1: the first board is slower."]
-    out = os.path.join(os.path.dirname(os.path.abspath(a)), "comparison.md")
+    top = os.path.abspath(a)                          # beside the board folders
+    top = os.path.dirname(os.path.dirname(top) if os.path.basename(top) == "orbslam3" else top)
+    out = os.path.join(top, "comparison.md")
     open(out, "w").write("\n".join(md) + "\n")
     try:
         import matplotlib

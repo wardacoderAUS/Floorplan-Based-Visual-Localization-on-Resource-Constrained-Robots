@@ -38,7 +38,7 @@
 {\LARGE\bfseries A Counter-Based Harness for Profiling How\\[3pt] Heterogeneous Embedded Hardware Runs Any Program\par}
 \vspace{10pt}
 \begin{minipage}{0.86\textwidth}\small
-\textbf{\textit{Abstract}---}A program's run time on an embedded board shows \emph{how long} it takes, but not \emph{why}. The same code can be limited by arithmetic on one board, by external memory on another, and by the scheduler sharing a core on a third, and a duration cannot separate these cases. We present a small, portable C harness that profiles how a board runs an arbitrary, unmodified program. A one-time \emph{hardware sweep} measures the board's own prices: its peak instruction throughput, the cost of waiting for a dependent arithmetic result, the latency of each memory tier, and the cost of a miss at each cache level. On Linux boards the harness launches the program, attaches hardware performance counters to every thread before its first instruction, and reads them when the thread exits, so neither the code nor its number of threads needs to be known. For each thread it reports what the code did (instruction mix, branches, misses per level) and where its time went, divided into five categories that are identical on every board---COMPUTE, MEMORY, STALLED, KERNEL and WAITING---with sub-categories (cache level, arithmetic wait, preempted or blocked) where the board's counters allow. It separates visible delays from memory latency hidden by out-of-order execution, labels each thread with its dominant cause, and states how much of the measured time it explains. One source file targets the Raspberry Pi~5, the Jetson Orin Nano, the ESP32-P4 and the GAP9, degrading gracefully where counters are missing. A validation program with no harness calls, whose threads each have a known behaviour, is described. A preliminary test on a laptop, in a Linux virtual machine without access to hardware counters, confirms that the harness finds every thread of an unmodified program, separates running, preempted and blocked time as expected, recovers the memory tiers from timing alone, and reports explicitly what it cannot measure.
+\textbf{\textit{Abstract}---}A program's run time on an embedded board shows \emph{how long} it takes, but not \emph{why}. The same code can be limited by arithmetic on one board, by external memory on another, and by the scheduler sharing a core on a third, and a duration cannot separate these cases. We present a small, portable C harness that profiles how a board runs an arbitrary, unmodified program. At start-up it tests which hardware counters work on the board and measures the board's own prices: the cost of data from each memory level, of a dependent arithmetic result, of a mispredicted branch and of a page fault. On Linux boards the harness launches the program, attaches a group of counters that fits the hardware to every thread before its first instruction, and reads it when the thread exits, so neither the code nor its number of threads needs to be known. For each thread, or for any part of a program marked with checkpoints, it reports what the code did and where its time went, divided into categories that are identical on every board---COMPUTE, MEMORY, FRONT-END, SYSTEM, WAITING and UNEXPLAINED---and states for every value whether it is measured, an estimate, or not measured. One source file targets the Raspberry Pi~5, the Jetson Nano, the ESP32-P4 and the GAP9. A preliminary test on a laptop without hardware counters confirmed the discovery of threads and the separation of running, preempted and blocked time. A first try on the Raspberry Pi~5, including ORB-SLAM3, confirmed these again, but showed that the division of the running time into causes was not reliable. We analyse why, present the corrected method used in this report, and define an acceptance test that a board must pass before its results are used. The corrected runs are pending.
 
 \vspace{4pt}\noindent\textbf{\textit{Index Terms}---}hardware performance counters, performance attribution, memory hierarchy, out-of-order execution, scheduling, embedded systems, microcontrollers.
 \end{minipage}
@@ -54,35 +54,36 @@ A designer choosing or optimising a board therefore needs to know which resource
 
 We designed a harness to fill that gap. Our contributions are:
 \begin{enumerate}
-  \item an \textbf{attribution model} that converts counted work into expected cycles using prices measured on the board, and divides each thread's time into five board-independent categories with board-dependent sub-categories;
-  \item a \textbf{hardware sweep} that measures those prices without datasheet values or knowledge of the cache organisation;
+  \item an \textbf{attribution model} that converts counted work into expected cycles using prices measured on the board, and divides each thread's time into board-independent categories with board-dependent sub-categories;
+  \item a \textbf{hardware sweep} that tests the counters and measures those prices without datasheet values or knowledge of the cache organisation;
   \item a \textbf{run mode} that profiles any unmodified Linux program, finding every thread automatically;
   \item a \textbf{delay breakdown} that separates time the core actually lost from memory latency hidden by out-of-order execution, and time preempted from time blocked;
   \item a \textbf{portable implementation} for Linux, ESP-IDF and PMSIS in which every counter is optional and validated;
-  \item a \textbf{validation program} with no harness calls, whose threads each have a known behaviour.
+  \item a \textbf{validation program} with no harness calls, whose threads each have a known behaviour, and an \textbf{acceptance test} built on it that decides whether a board's results can be used;
+  \item an \textbf{account of the first try} on a real board: what was wrong, how it was noticed, and how it was corrected.
 \end{enumerate}
 
 \section{Background}
 
-\paragraph{Hardware performance counters.} Most processors contain a performance monitoring unit (PMU): a few registers that count hardware events such as cycles, retired instructions, loads, floating-point operations, branch mispredictions and cache refills. They observe a program without modifying it. Linux exposes them per thread through \code{perf\_event\_open}~\cite{perfman}; microcontroller SDKs expose a cycle counter and, on some chips, a few event counters~\cite{espidf,gapsdk}. A core has only a handful of counters (six programmable counters on the Cortex-A76 and A78AE), so when more events are requested, Linux time-multiplexes them and reports for how long each was active, from which the full count is estimated.
+\paragraph{Hardware performance counters.} Most processors contain a performance monitoring unit (PMU): a few registers that count hardware events such as cycles, retired instructions, loads, floating-point operations, branch mispredictions and cache refills. They observe a program without modifying it. Linux exposes them per thread through \code{perf\_event\_open}~\cite{perfman}; microcontroller SDKs expose a cycle counter and, on some chips, a few event counters~\cite{espidf,gapsdk}. A core has only a handful of counters (typically six besides the cycle counter on the Arm cores considered here), so when more events are requested, Linux time-multiplexes them and reports for how long each was active, from which the full count can only be estimated.
 
 \paragraph{Memory hierarchy.} A load is served by the nearest memory that holds the data: a cache level or DRAM on a Linux board; TCM, internal SRAM, or PSRAM behind a cache on a microcontroller. Each tier has a characteristic latency, and an access that misses a tier pays the latency of the next.
 
-\paragraph{In-order and out-of-order cores.} An in-order core, such as the RISC-V cores of the ESP32-P4 and GAP9, stops when a load misses and resumes when the data arrives, so the time lost is close to the number of misses multiplied by their latency. An out-of-order core, such as the Cortex-A78AE of the Jetson Orin Nano or the Cortex-A76 of the Raspberry Pi~5, continues to execute independent instructions while loads wait, and keeps several misses in flight. Much of the memory latency is then \emph{hidden}: it occurs, but overlaps useful work. These cores count the cycles in which no instruction could issue because the back end was waiting~\cite{topdown}, which measures the \emph{exposed} part directly. The same holds for arithmetic: a chain of dependent floating-point operations waits on each result, while independent operations overlap.
+\paragraph{In-order and out-of-order cores.} An in-order core, such as the RISC-V cores of the ESP32-P4 and GAP9, stops when a load misses and resumes when the data arrives, so the time lost is close to the number of misses multiplied by their latency. An out-of-order core, such as the Cortex-A57 of the Jetson Nano or the Cortex-A76 of the Raspberry Pi~5, continues to execute independent instructions while loads wait, and keeps several misses in flight. Much of the memory latency is then \emph{hidden}: it occurs, but overlaps useful work. Many cores count the cycles in which no instruction could issue because the back end was waiting~\cite{topdown}. This bounds the \emph{exposed} part, but the event may include waits for arithmetic as well, as on the Cortex-A76. The same holds for arithmetic: a chain of dependent floating-point operations waits on each result, while independent operations overlap.
 
 \paragraph{Running, preempted and blocked.} A thread's lifetime includes time it was not running. It may be \emph{preempted}, ready to run while the scheduler gives its core to another thread, or \emph{blocked}, sleeping or waiting for I/O or a lock. Linux records, per thread, the time spent running and the time spent ready but waiting (\code{schedstat}); the remainder of the lifetime is blocked. FreeRTOS records each task's running time when run-time statistics are enabled.
 
 \section{Harness design}
 
 \subsection{Goal and requirements}
-The harness must (R1) work with any program, unchanged, without knowing how many threads it creates; (R2) work on any board, using whatever counters exist and producing a correct, if less detailed, report where some are missing; (R3) report, for every thread, what the code did and how its time divides among compute, memory (by level where possible), other stalls, the operating system and waiting; (R4) separate visible from hidden delays; (R5) use the same top-level categories on every board, so that boards can be compared; (R6) state how much of the measured time is explained; and (R7) be small enough to be read and verified line by line.
+The harness must (R1) work with any program, unchanged, without knowing how many threads it creates; (R2) work on any board, using whatever counters exist and producing a correct, if less detailed, report where some are missing; (R3) report, for every thread, what the code did and how its time divides among computation, memory (by level where possible), instruction supply, the operating system and waiting; (R4) separate visible from hidden delays; (R5) use the same top-level categories on every board, so that boards can be compared; (R6) state for every value whether it is measured, estimated or unknown; and (R7) be small enough to be read and verified line by line.
 
 \subsection{Architecture}
 Figure~\ref{fig:arch} shows the structure. The implementation, \code{pmu.c}, has two parts. \textbf{Part A}, the platform layer, is the only code that differs between boards: it opens and reads the counters (per thread where the board allows), provides the clocks, reports which threads or tasks used the core, and lists the board's memory regions. The compiler keeps exactly one platform section; an unknown platform stops compilation. \textbf{Part B}, the method, is identical on every board: the hardware sweep, the measurement, the attribution and the report.
 
 The harness offers three entry points (Table~\ref{tab:use}). Run mode is the main one on Linux boards; with no program, \code{pmurun} reports the board alone (the hardware diagnosis of Section~\ref{sec:sweep}). On microcontrollers, which cannot launch a separate program, the code to profile is compiled with the harness and run inside \code{pmu\_profile}. Checkpoints measure individual parts of any program on every board.
 
-\paragraph{Checkpoints.} A whole-program profile shows which thread is slow; checkpoints show which \emph{part} of it is slow and why. A named section is opened with \code{pmu\_start("name")} and closed with \code{pmu\_stop("name")}; \code{pmu\_checkpoint("name")} closes the thread's previous checkpoint and opens the next, which suits consecutive phases such as an initialisation followed by a compute loop. In C++, \code{PMU\_SCOPE("name")} measures a whole function with one line. Sections can be placed anywhere, repeated any number of times, and nested; each thread keeps its own sections, so no locking is needed. Each run of a section adds the difference of two readings of the counters and clocks to the section's totals, and the report gives every section the same four tables as a thread, as an average per run, with the number of runs. The first call runs the hardware sweep, the report is printed when the program exits, and a CSV can be saved. An environment variable switches all checkpoints off at run time, so one build of an application serves both whole-program and per-section experiments.
+\paragraph{Checkpoints.} A whole-program profile shows which thread is slow; checkpoints show which \emph{part} of it is slow and why. A named section is opened with \code{pmu\_start("name")} and closed with \code{pmu\_stop("name")}; \code{pmu\_checkpoint("name")} closes the thread's previous checkpoint and opens the next, which suits consecutive phases such as an initialisation followed by a compute loop. In C++, \code{PMU\_SCOPE("name")} measures a whole function with one line. Sections can be placed anywhere, repeated any number of times, and nested; each thread keeps its own sections, so no locking is needed. Each run of a section adds the difference of two readings of the counters and clocks to the section's totals, and the report gives every section the same tables as a thread, as an average per run, with the number of runs. The first call runs the hardware sweep, the report is printed when the program exits, and a CSV can be saved. An environment variable switches all checkpoints off at run time, so one build of an application serves both whole-program and per-section experiments.
 
 \begin{figure*}[t]
 \centering
@@ -91,11 +92,11 @@ The harness offers three entry points (Table~\ref{tab:use}). Run mode is the mai
 \node[box, fill=black!5, minimum width=3.9cm] (e1) {\code{pmurun ./program}\\\footnotesize any Linux program, unchanged};
 \node[box, fill=black!5, right=4mm of e1, minimum width=3.6cm] (e2) {\code{pmu\_profile(name, fn)}\\\footnotesize any code, any board};
 \node[box, fill=black!5, right=4mm of e2, minimum width=3.6cm] (e3) {\code{pmu\_start / pmu\_stop}\\\footnotesize checkpoints, any part};
-\node[box, below=9mm of e1, minimum width=3.9cm] (sweep) {1. Hardware sweep\\ \footnotesize peak IPC, FP wait, tiers,\\ \footnotesize miss prices per level};
+\node[box, below=9mm of e1, minimum width=3.9cm] (sweep) {1. Hardware sweep\\ \footnotesize counter tests, memory levels,\\ \footnotesize prices};
 \node[box, right=4mm of sweep, minimum width=3.6cm] (meas) {2. Measure every thread\\ \footnotesize counters, run time,\\ \footnotesize time waiting to run};
-\node[box, right=4mm of meas, minimum width=3.6cm] (expl) {3. Explain\\ \footnotesize categories, sub-categories,\\ \footnotesize hidden delay, $E$, label};
+\node[box, right=4mm of meas, minimum width=3.6cm] (expl) {3. Explain\\ \footnotesize categories, sub-categories,\\ \footnotesize memory range, label};
 \node[part, fit=(sweep)(meas)(expl), label={[font=\small\bfseries]right:B}] (pb) {};
-\node[box, below=10mm of sweep, minimum width=3.9cm] (lin) {Linux (Pi 5, Jetson)\\ \footnotesize \code{perf\_event\_open}, \code{ptrace}};
+\node[box, below=10mm of sweep, minimum width=3.9cm] (lin) {Linux (Pi 5, Jetson Nano)\\ \footnotesize \code{perf\_event\_open}, \code{ptrace}};
 \node[box, right=4mm of lin, minimum width=3.6cm] (esp) {ESP32-P4\\ \footnotesize cycles, \code{instret}, cache cnt., FreeRTOS};
 \node[box, right=4mm of esp, minimum width=3.6cm] (gap) {GAP9\\ \footnotesize \code{pi\_perf}};
 \node[part, fit=(lin)(esp)(gap), label={[font=\small\bfseries]right:A}] (pa) {};
@@ -116,12 +117,12 @@ The harness offers three entry points (Table~\ref{tab:use}). Run mode is the mai
 \code{pmurun} (Linux) & none & every thread, from its first instruction to its exit \\ \hline
 \code{pmu\_profile} (all) & compiled with the harness & the whole call; each task's share of the core \\ \hline
 checkpoints (all boards) & one line per part & each section of each thread, per run \\ \hline
-\code{pmurun} alone (Linux) & no program & the board: counters, prices, tiers \\ \hline
+\code{pmurun} alone (Linux) & no program & the board: working counters, prices, memory levels \\ \hline
 \end{tabularx}
 \end{table}
 
 \subsection{Counters and clocks}
-The method uses up to thirteen counters, named by \emph{role} rather than by chip-specific event (Table~\ref{tab:counters}). $M_k$ counts accesses that missed in the $k$-th cache level, counted outward from the core; a read that reaches main memory misses at every level and is counted in every $M_k$. The remaining counters describe the instruction mix. Naming by role lets a microcontroller with one cache in front of PSRAM and a board with three cache levels in front of DRAM share one model.
+Counters are named by \emph{role} rather than by chip-specific event (Table~\ref{tab:counters}). $M_k$ counts accesses that missed in the $k$-th cache level, counted outward from the core. $B$ and $F$ count the cycles in which nothing could be issued, because of the back end (waiting for data, a result or a unit) or of the front end (no instruction had arrived). The remaining counters describe the instruction mix and the front end in detail. Naming by role lets a microcontroller with one cache in front of PSRAM and a board with three cache levels in front of DRAM share one model.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -132,20 +133,29 @@ The method uses up to thirteen counters, named by \emph{role} rather than by chi
 \textbf{Symbol} & \textbf{Meaning} \\ \hline
 $C$, $I$ & cycles in the thread's own code; instructions completed \\ \hline
 $M_1, M_2, M_3$ & misses at cache levels 1--3 \\ \hline
-$S$ & cycles in which the core could not proceed because it was waiting for memory \\ \hline
+$B$, $F$ & cycles stalled by the back end, by the front end \\ \hline
+$B_{mem}$ & the part of $B$ that waited for memory (some cores only) \\ \hline
 $LD, ST$ & loads, stores \\ \hline
 $INT, FP, SIMD$ & integer, floating-point and SIMD operations \\ \hline
 $BR, MISP$ & branches, mispredicted branches \\ \hline
+others & page-table walks, instruction-cache misses \\ \hline
 $T_{wall}$ & the thread's lifetime \\ \hline
 $T_{run}$ & time the thread was on a core (its code and the kernel working for it) \\ \hline
 $T_{delay}$ & time the thread was ready but not running \\ \hline
+faults & page faults \\ \hline
 \end{tabularx}
 \end{table}
 
-\subsection{Hardware sweep}\label{sec:sweep}
-\code{pmu\_init} opens the counters and runs calibration loops whose behaviour is known exactly. Their results describe the \emph{board} and are then applied to any program.
+\paragraph{Groups and passes.} The number of counters that can run at once is found by trying. The counters of a thread are opened as one group that fits: they count together, over exactly the same instants, and are read together. The first pass holds what divides the time ($M_1$--$M_3$, $B$, $F$, $I$, or on cores without stall counters $I$, $M_k$, mispredicts and floating-point operations). Further passes, each a separate run of the program, add the instruction mix, page walks and instruction misses. Nothing is multiplexed.
 
-\paragraph{Peak instruction throughput.} The loop in Listing~\ref{lst:busy} keeps eight independent running sums in registers, touching no memory, so the core retires instructions as fast as its pipeline allows. The empty \code{asm volatile} statement emits no instructions; it prevents the compiler from collapsing or vectorising the loop. The loop runs once unmeasured, so that the clock frequency settles, and once measured, giving $IPC_{peak}=I_{loop}/C_{loop}$ and the length of one cycle, $\tau = T_{cpu}/C_{loop}$.
+\paragraph{Windows.} The counts of a section are the difference of two readings. Each window is judged by itself: if the group ran only part of it, this window's counts are scaled by this window's own times and the window is reported as scaled; if the group never ran, as lost; a count that went backwards is reported, not hidden.
+
+\subsection{Hardware sweep}\label{sec:sweep}
+\code{pmu\_init} runs calibration loops whose behaviour is known exactly. Their results describe the \emph{board} and are then applied to any program.
+
+\paragraph{Counter tests.} An event number that opens does not prove that the core counts what the name says. Every counter is therefore run on loops with a known answer: a miss counter must stay near zero on additions and reach at least 0.5 per read on random reads in 64\,MB; a stall counter must follow random reads; a memory-stall counter must in addition ignore a chain of floating-point operations; mispredicts and front-end stalls must follow random branches; operation counters must give the number of operations in the loop. A counter that fails is not used, and the reason is printed. The kernel's own list of events is not relied on, because it omits the event numbers \code{0x40}--\code{0x3FFF} on every core~\cite{armpmu}.
+
+\paragraph{Peak instruction throughput.} The loop in Listing~\ref{lst:busy} keeps eight independent running sums in registers, touching no memory, so the core retires instructions as fast as its pipeline allows. The empty \code{asm volatile} statement emits no instructions; it prevents the compiler from collapsing or vectorising the loop. On 64-bit Arm the same loop is written in assembly, so that it does not depend on compiler options. The loop runs once unmeasured, so that the clock frequency settles, and once measured, giving $IPC_{peak}=I_{loop}/C_{loop}$ and the length of one cycle, $\tau = T_{cpu}/C_{loop}$.
 
 \begin{lstlisting}[caption={Calibration loop for peak instruction throughput.},label={lst:busy}]
 static void busy_loop(long n) {
@@ -163,78 +173,74 @@ static void busy_loop(long n) {
 
 \paragraph{Arithmetic wait.} A single chain of floating-point multiply--adds, in which each operation needs the previous result, gives the extra cycles a dependent floating-point operation waits: $w_{fp} = C_{chain}/FP_{chain} - 1/IPC_{peak}$.
 
-\paragraph{Memory curve.} A buffer of size $s$ is arranged as a single random cycle through its 64-byte lines using Sattolo's algorithm~\cite{sattolo}. Following the chain (Listing~\ref{lst:chase}) visits every line in an order prefetchers cannot predict, and because each load supplies the next address, loads cannot overlap: every step pays the full latency of whichever memory holds the buffer. The chase is repeated for $s = 4\,\mathrm{KB}\times4^k$ in every memory region: one region (up to 64\,MB) on Linux, where caches are found by size; each physical memory separately on microcontrollers (TCM, internal SRAM and PSRAM on the ESP32-P4; L2 on GAP9). Allocations that fail are halved until they succeed.
+\paragraph{Memory curve.} A buffer of size $s$ is arranged as a single random cycle through its 64-byte lines using Sattolo's algorithm~\cite{sattolo}. Following the chain (Listing~\ref{lst:chase}) visits every line in an order prefetchers cannot predict, and because each load supplies the next address, loads cannot overlap: every step pays the full latency of whichever memory holds the buffer. The chase is repeated for $s = 4\,\mathrm{KB}\times2^k$ in every memory region: one region (up to 64\,MB) on Linux, where caches are found by size; each physical memory separately on microcontrollers (TCM, internal SRAM and PSRAM on the ESP32-P4; L2 on GAP9). Allocations that fail are halved until they succeed.
 
 \begin{lstlisting}[caption={Pointer-chasing loop; each load waits for the previous one.},label={lst:chase}]
 static void chase(const uint32_t *p, long n) {
   uint32_t x = 0;
   for (long i = 0; i < n; i++)
-    x = p[x * 16];          /* 16 words = 64 B */
+    x = p[x];      /* the next line of the cycle */
   sink = x;
 }
 \end{lstlisting}
 
-\paragraph{Memory tiers.} A new tier begins wherever the time per access rises by more than a factor of 1.5, or the memory region changes. This uses only the wall clock, so a board without counters still reports its memory structure.
+\paragraph{Memory tiers.} A new tier begins wherever the time per access rises by more than a factor of 1.3, or the memory region changes. This uses only the wall clock, so a board without counters still reports its memory structure.
 
-\paragraph{Miss prices.} Across all sweep points, with $N$ accesses each, the cycles per access are fitted by least squares:
-\begin{equation}
-\frac{C}{N}(s) = c_0 + \sum_{k=1}^{3} p_k\,\frac{M_k}{N}(s).
-\end{equation}
-Only counters that exist become unknowns; negative prices are set to zero. Because a read that reaches main memory is counted at every level, its cost is $p_1+p_2+p_3$, and each $p_k$ is the extra cost of going one level further. The working sets step through every cache level, so each level's miss rate rises at a different size and the prices are separable.
+\paragraph{Prices of the memory levels.} Let $a_k$ be the extra cycles, beyond a first-level hit, of data that comes from the $k$-th place after the first-level cache. For each level the sweep contains a buffer size at which that level is used and the next one is not. With the first-level time $c_0$, the levels are solved one after the other from these sizes, each receiving the cycles that the nearer levels do not explain. The first try used a joint least-squares fit over all sizes. It gives usable prices from clean counts, but accepts any input: a single corrupted window turned some prices into zero without a warning (Section~\ref{sec:first}). The chase gives the price of an access \emph{alone}, $a_k$. The same sweep with independent random reads, which overlap as much as the core allows, gives the price \emph{overlapped}, $o_k\le a_k$. The sweep is made twice; if a level cannot be isolated, if the prices do not increase with distance, or if the two sweeps differ by more than 15\%, the calibration is reported as failed and no memory time is given.
 
-\paragraph{Counter validation.} A counter that opens but does not work is disabled: an instruction or floating-point counter that barely advances during its loop; a miss counter that never reaches $0.05$ misses per access; a stall counter that records more than $0.2$ stalls per cycle on the add loop, or fewer than $0.5$ on the largest chase.
+\paragraph{Other prices.} A loop with random and with predictable branches gives the price of a mispredict; the first use of new memory gives the time the operating system needs for a page fault; the same lines placed side by side and one per page give the price of a page-table walk.
 
 \subsection{Finding every thread}
 In run mode the harness starts the program under \code{ptrace}. The child requests tracing, stops itself and executes the program; the harness asks to be notified of every new thread (\code{PTRACE\_O\_TRACECLONE}), of the program start, and of every thread exit. Linux stops each new thread before its first instruction; the harness then opens that thread's counters and a software task clock, and lets it run. When a thread is about to exit, the harness reads its counters, its running time, its time spent ready but waiting, and its forced and voluntary context-switch counts. Signals sent to the program are forwarded unchanged. Tracing costs a stop per thread creation and exit, not per instruction. On the ESP32-P4, \code{pmu\_profile} reads every FreeRTOS task's running time before and after the call instead.
 
 \subsection{Attribution}\label{sec:attr}
-For each thread, the counted work is converted into expected cycles using the measured prices and compared with the measured cycles $C$. The memory part is computed first. The misses multiplied by their prices give the \emph{total} memory latency, as if the misses had occurred one at a time:
+Every moment of a thread's lifetime receives exactly one category, by asking in order: is the thread off the core (WAITING)? is the operating system working for it (SYSTEM)? are instructions being issued (COMPUTE)? has the next instruction not arrived (FRONT-END)? is it waiting for data (MEMORY) or for an earlier result or a busy unit (COMPUTE)? If the board cannot tell, the time is UNEXPLAINED. The pipeline questions are those of Top-Down analysis~\cite{topdown}; its back-end part is divided into memory and waiting on results, and the time outside the program's own code is added.
+
+\paragraph{Cores that count stalls.} With $C$ cycles,
 \begin{equation}
-C_{model} = \sum_{k=1}^{3} p_k M_k .
+C_{issue} = C - F - B, \qquad C_{mem} + C_{results} = B .
 \end{equation}
-The \emph{exposed} memory cycles are bounded by the measured stall cycles, where the board counts them, and by the thread's cycles:
-\begin{equation}
-C_{mem} = \min\left(C_{model},\; S,\; C\right).
-\end{equation}
-When misses overlap, $S<C_{model}$ and the measured stalls set the exposed time. When the stall counter includes stalls not caused by memory (the Cortex-A76 provides only a general back-end stall event), $C_{model}$ removes them. $C_{mem}$ is divided among the levels in proportion to $p_kM_k$. The remaining cycles are divided into issuing at full speed, waiting on arithmetic results, and other stalls:
+Misses are named by where the data came from. What missed level $k{+}1$ is part of what missed level $k$, so the counts are made to nest, $M'_{k+1}=\min(M_{k+1},M'_k)$, and $n_k=M'_k-M'_{k+1}$ accesses were served from place $k$. Lines counted only at the last level, $X=M_3-M'_3$, were fetched ahead by the prefetcher. The memory cycles lie between
 \begin{align}
-C_{issue} &= \min\!\left(I/IPC_{peak},\; C - C_{mem}\right), \\
-C_{arith} &= \min\!\left(w_{fp}(FP+SIMD),\; C - C_{mem} - C_{issue}\right), \\
-C_{stalled} &= C - C_{mem} - C_{issue} - C_{arith}.
+C_{lo} &= \min\Big(\textstyle\sum_k n_k\,o_k,\; B\Big), \\
+C_{hi} &= \min\Big(\textstyle\sum_k n_k\,a_k + X\,o_3,\; B\Big).
 \end{align}
-Cycles are converted to time with $\tau$. The thread's own code ran for $T_{user}=\tau C$; the rest of its running time was spent by the kernel on its behalf; and the rest of its lifetime it was not running:
+The middle of the range is reported, always together with the range, and $C_{results}=B-C_{mem}$. If the largest category would differ between the two ends, the label is marked as uncertain. Where the core counts memory stalls separately, $C_{mem}=B_{mem}$ and no range is needed.
+
+\paragraph{Cores without stall counters.} On the Cortex-A57 and the ESP32-P4, $C_{issue}=I/IPC_{peak}$. The remaining cycles are shared between memory (the range above, bounded by what is left), waiting on results ($w_{fp}(FP+SIMD)$) and the front end (mispredicts and instruction misses at their prices). If these demands exceed the remainder, each keeps its proportion; if they fall short, the difference is UNEXPLAINED. All of these values are estimates.
+
+\paragraph{Time.} Cycles are converted with $\tau$: the thread's own code ran for $T_{user}=\tau C$, and
 \begin{align}
-T_{kernel} &= T_{run} - T_{user}, \\
+T_{system} &= T_{run} - T_{user}, \\
 T_{waiting} &= T_{wall} - T_{run} = T_{preempted} + T_{blocked},
 \end{align}
-with $T_{preempted}=T_{delay}$. Each cycle component is scaled by $T_{user}/T_{wall}$ to become a share of the thread's lifetime.
-
-\paragraph{Categories, sub-categories and labels.} The shares are grouped into five categories that exist on every board, each with sub-categories that appear where the board's counters allow (Table~\ref{tab:cats}). The label is the largest category followed by its largest sub-category, for example \textbf{MEMORY\,/\,L3 misses} or \textbf{WAITING\,/\,preempted}. A board without an L3 cache still has a MEMORY category, so boards can always be compared at the category level, while the sub-categories show the detail each board offers. Without an instruction counter, running time cannot be divided and is labelled \textbf{RUNNING}.
+with $T_{preempted}=T_{delay}$. Because $\tau$ is measured once, the clock is measured again at the end, and a change is reported.
 
 \begin{table}[t]
 \centering\footnotesize
 \caption{Categories (identical on every board) and sub-categories (where the board can distinguish them).}
 \label{tab:cats}
-\begin{tabularx}{\columnwidth}{|>{\raggedright\arraybackslash}p{1.45cm}|L|}
+\begin{tabularx}{\columnwidth}{|>{\raggedright\arraybackslash}p{1.95cm}|L|}
 \hline
 \textbf{Category} & \textbf{Sub-categories} \\ \hline
-COMPUTE & issue ($C_{issue}$); waiting on results ($C_{arith}$) \\ \hline
-MEMORY & L1, L2, L3 misses (exposed part, by level) \\ \hline
-STALLED & other pipeline stalls ($C_{stalled}$) \\ \hline
-KERNEL & the operating system working for the thread \\ \hline
-WAITING & preempted; blocked (sleep, I/O, locks) \\ \hline
+COMPUTE & issue; waiting on results (an earlier result or a busy unit) \\ \hline
+MEMORY & on-chip (caches); off-chip (main memory); with a range \\ \hline
+FRONT-END & instruction fetch; mispredicts \\ \hline
+SYSTEM & page faults; other (system calls, interrupts) \\ \hline
+WAITING & preempted; blocked (sleep, I/O, locks); device (accelerator, DMA) \\ \hline
+UNEXPLAINED & running time the counters cannot attribute \\ \hline
 \end{tabularx}
 \end{table}
 
-\paragraph{Accuracy and overlap.} The explained fraction $E=(C_{issue}+C_{arith}+C_{mem})/C$ is the share of the measured cycles that the counted work accounts for; the overlap factor $\Omega=C_{model}/C_{mem}$ is close to one when misses occurred one at a time, and greater than one when they overlapped.
+\paragraph{Labels.} The label is the largest category followed by its largest sub-category (Table~\ref{tab:cats}), for example \textbf{MEMORY\,/\,off-chip} or \textbf{WAITING\,/\,preempted}. Without a cycle counter, running time cannot be divided and is labelled \textbf{RUNNING}. A value that could not be measured is shown as n/m, never as zero.
 
-\paragraph{Visible and hidden delays.} Shares describe how time was spent; they do not show latency overlapped with useful work. The harness therefore also reports, per thread, the total memory latency $D_{mem}=\tau C_{model}$, its exposed part $D_{exposed}=\tau C_{mem}$, and its hidden part $D_{hidden}=\tau(C_{model}-C_{mem})$, together with the preempted and blocked times. Because many misses can be outstanding at once, $D_{mem}$ may exceed the thread's lifetime. Preempted and blocked time are never hidden: while a thread is not running, it does no work.
+\paragraph{Hidden latency.} Every miss at its price alone, minus $C_{hi}$, is the memory latency that certainly cost nothing, because misses overlapped each other or other work. Preempted and blocked time are never hidden: while a thread is not running, it does no work.
 
 \subsection{Output}
-For every thread (run mode) or section (checkpoints), the report contains four tables: (1) \emph{what the code did}: instructions, IPC, loads, stores, integer, floating-point and SIMD operations and branches as a share of instructions, mispredictions as a share of branches, and misses per thousand instructions at each level; (2) the five \emph{categories} as shares of wall time, with the label; (3) the \emph{sub-categories}, with $E$ and $\Omega$; and (4) the \emph{delays}: memory total, exposed and hidden, preempted and blocked time, and forced and voluntary switch counts. Run mode adds a row for the whole program. \code{pmu\_init} has already printed the counters found, the prices and the memory tiers, so every report states what the board could measure.
+For every thread (run mode) or section (checkpoints), the report contains: (1) \emph{what the code did}: instructions, IPC, operations as a share of instructions, misses and mispredicts per thousand instructions; (2) the \emph{categories} as shares of wall time, with the label; (3) the \emph{sub-categories} and the memory range; (4) the \emph{delays}: memory latency alone, exposed and hidden, preempted and blocked time, context switches and page faults; and (5) the \emph{quality} of the counts: windows scaled, lost or backwards, and any change of the clock. Estimates are marked in the column names. Run mode adds a row for the whole program.
 
 \subsection{Platform layer}
-Table~\ref{tab:platforms} summarises each platform section. On Linux, each counter is opened for one thread, counting user-space events, with the enabled and running times needed to correct for multiplexing. On ARM boards the harness opens an event only if the kernel lists it under \code{/sys/bus/event\_source/devices/armv8*/events/}; the kernel lists only events the core implements, so an L3 event is never opened on a core without L3, and the Cortex-A76 falls back from the memory-specific stall event to the general one.
+Table~\ref{tab:platforms} summarises each platform section. On Linux, a group of counters is opened for one thread, counting user-space events; an event the core does not have fails its test and is left out, so the Jetson Nano has no third level and no stall counters.
 
 \begin{table*}[t]
 \centering\footnotesize
@@ -242,12 +248,13 @@ Table~\ref{tab:platforms} summarises each platform section. On Linux, each count
 \label{tab:platforms}
 \begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{2.3cm}|L|L|L|}
 \hline
-\textbf{Item} & \textbf{Linux (Raspberry Pi 5, Jetson Orin Nano)} & \textbf{ESP32-P4 (ESP-IDF)} & \textbf{GAP9 (PMSIS)} \\ \hline
+\textbf{Item} & \textbf{Linux (Raspberry Pi 5, Jetson Nano)} & \textbf{ESP32-P4 (ESP-IDF)} & \textbf{GAP9 (PMSIS)} \\ \hline
 Cycles, instructions & \code{perf\_event\_open}, per thread & \code{esp\_cpu\_get\_cycle\_count}, RISC-V \code{rdinstret} & \code{pi\_perf} \\ \hline
-$M_1, M_2, M_3$ & \code{L1D/L2D/L3D\_CACHE\_REFILL} (\code{0x03}, \code{0x17}, \code{0x2A}) & ESP-IDF cache counters: line fills of L1 ($M_1$) and of the L2 PSRAM/flash cache ($M_2$) & not available on the main core \\ \hline
-$S$ & \code{STALL\_BACKEND\_MEM} (\code{0x4005}, A78AE); else \code{STALL\_BACKEND} (\code{0x24}, A76) & not needed (in-order) & not needed (in-order) \\ \hline
-Instruction mix & \code{LD\_SPEC} \code{0x70}, \code{ST\_SPEC} \code{0x71}, \code{DP\_SPEC} \code{0x73}, \code{VFP\_SPEC} \code{0x75}, \code{ASE\_SPEC} \code{0x74}, \code{BR\_RETIRED} \code{0x21}, \code{BR\_MIS\_PRED\_RETIRED} \code{0x22} & not available & not available \\ \hline
-Running time & per-thread CPU clock; software task clock in run mode & FreeRTOS per-task run time & none (single thread) \\ \hline
+$M_1, M_2, M_3$ & \code{L1D/L2D/L3D\_CACHE\_REFILL} (\code{0x03}, \code{0x17}, \code{0x2A}) & ESP-IDF cache counters: data line fills of L1 ($M_1$) and of the L2 PSRAM/flash cache ($M_2$); instruction line fills kept apart & not available on the main core \\ \hline
+$B$, $F$ & \code{STALL\_BACKEND} \code{0x24}, \code{STALL\_FRONTEND} \code{0x23} (A76); none on the A57; \code{STALL\_BACKEND\_MEM} \code{0x4005} where it exists & not available & load hazards \code{LD\_STALL}, fetch waits \code{IMISS} \\ \hline
+Instruction mix & \code{LD\_SPEC} \code{0x70}, \code{ST\_SPEC} \code{0x71}, \code{DP\_SPEC} \code{0x73}, \code{VFP\_SPEC} \code{0x75}, \code{ASE\_SPEC} \code{0x74}, \code{BR\_RETIRED} \code{0x21}, \code{BR\_MIS\_PRED} \code{0x10} & not available & loads, stores, branches \\ \hline
+Counters at once & cycles + 6 & all & cycles + 1 (one run per event) \\ \hline
+Running time & per-thread CPU clock; software task clock in run mode & FreeRTOS per-task run time & active cycles \\ \hline
 Preempted vs blocked & \code{/proc/<pid>/task/} \code{<tid>/schedstat} & not separated & not applicable \\ \hline
 Finding threads & \code{ptrace} (run mode); \code{/proc/self/task} & \code{uxTaskGetSystemState} & not applicable \\ \hline
 Memory regions & RAM, up to 64\,MB & TCM 8\,KB, internal SRAM 256\,KB, PSRAM 4\,MB & L2, 512\,KB \\ \hline
@@ -262,13 +269,13 @@ Counter width & 64-bit & 32-bit & 32-bit \\ \hline
 \paragraph{Any hardware.} Eight design decisions keep the method valid on unfamiliar boards:
 \begin{enumerate}
   \item \textbf{Generic counter roles.} Counters are defined by role, not by event name, so cache-based and scratchpad-based memory systems share one model.
-  \item \textbf{Fixed categories, variable detail.} The five categories exist on every board; sub-categories appear only where counters allow, so results remain comparable across boards with different hierarchies.
-  \item \textbf{In-order and out-of-order cores.} Measured stall cycles bound the memory time where they exist; on in-order cores the bound is simply absent. Hidden delay is reported either way.
-  \item \textbf{Every counter optional and validated.} A counter that is missing or does not behave as expected is disabled; the report contains less detail, never a value from a counter that does not work.
-  \item \textbf{Measured prices.} Throughput, arithmetic wait and miss costs come from the board's own sweep, not from datasheets.
+  \item \textbf{Fixed categories, variable detail.} The categories exist on every board; how well each is known differs and is stated, so results remain comparable across boards with different hierarchies.
+  \item \textbf{In-order and out-of-order cores.} Each memory level has a price alone and a price overlapped, both measured. On an in-order core they are nearly equal, so the memory range closes by itself.
+  \item \textbf{Every counter optional and tested.} A counter that is missing or fails its test is not used; the report contains less detail, never a value from a counter that does not work.
+  \item \textbf{Measured prices.} Throughput, arithmetic wait and memory costs come from the board's own sweep, not from datasheets.
   \item \textbf{Memory probed by kind and size.} Caches are found by working-set size; physically separate memories are measured individually.
   \item \textbf{Tiers without counters.} Memory tiers come from timing alone.
-  \item \textbf{Robust arithmetic.} 32-bit wrap-around, counter multiplexing and small memories are handled.
+  \item \textbf{Robust arithmetic.} 32-bit wrap-around, counters held by another program and small memories are handled.
 \end{enumerate}
 Table~\ref{tab:detail} shows the detail available on each target.
 
@@ -276,13 +283,15 @@ Table~\ref{tab:detail} shows the detail available on each target.
 \centering\footnotesize
 \caption{Detail available on each target board.}
 \label{tab:detail}
-\begin{tabularx}{\columnwidth}{|>{\raggedright\arraybackslash}p{1.5cm}|L|L|L|}
+\begin{tabularx}{\columnwidth}{|>{\raggedright\arraybackslash}p{1.65cm}|L|L|L|L|}
 \hline
-\textbf{Board} & \textbf{Per thread} & \textbf{MEMORY sub-categories} & \textbf{WAITING sub-categories} \\ \hline
-Raspberry Pi 5, Jetson Orin Nano & yes, every thread & L1, L2, L3; exposed and hidden & preempted, blocked \\ \hline
-ESP32-P4 & task shares of the core$^{\dagger}$ & L1, L2 (PSRAM/flash) & not separated \\ \hline
-GAP9 & single thread & none (main core) & not applicable \\ \hline
-\multicolumn{4}{|p{0.93\columnwidth}|}{$^{\dagger}$\,Counters are per core; shares from FreeRTOS run-time statistics; to confirm on hardware.} \\ \hline
+\textbf{Category} & \textbf{Pi 5} & \textbf{Jetson Nano} & \textbf{ESP32-P4} & \textbf{GAP9} \\ \hline
+COMPUTE & issue meas., results est. & est. & est. & issue est., load waits meas. \\ \hline
+MEMORY & est., range & est., range & est. & n/m \\ \hline
+FRONT-END & meas. & mispred., est. & fetch, est. & fetch, meas. \\ \hline
+SYSTEM & meas. & meas. & n/m & n/m \\ \hline
+WAITING & meas. & meas. & meas. per task$^{\dagger}$ & meas. \\ \hline
+\multicolumn{5}{|p{0.93\columnwidth}|}{meas.: measured; est.: estimate; n/m: not measured. From the event lists of each core; to be confirmed by the acceptance test. $^{\dagger}$\,Counters are per core.} \\ \hline
 \end{tabularx}
 \end{table}
 
@@ -294,7 +303,7 @@ To test the attribution, one needs threads whose correct label is known before t
   \item \textbf{One behaviour per thread.} Each thread is built so that a single resource dominates its time, so a wrong label points directly to a flaw in the method.
   \item \textbf{No information given to the harness.} The program does not mark anything; only thread names, which any program may set, identify the rows of the report.
   \item \textbf{Memory threads must leave fast memory.} The buffer is 64\,MB on Linux and 4\,MB of PSRAM on the ESP32-P4, far larger than the caches in front of it.
-  \item \textbf{Every category exercised.} The threads together cover COMPUTE, MEMORY with and without hidden latency, WAITING\,/\,blocked and WAITING\,/\,preempted.
+  \item \textbf{Every category exercised.} The threads together cover COMPUTE, MEMORY with and without hidden latency, WAITING\,/\,blocked and WAITING\,/\,preempted. FRONT-END and SYSTEM are covered by the checkpoint tests below.
 \end{enumerate}
 
 \subsection{Threads}
@@ -307,9 +316,9 @@ Table~\ref{tab:workload} lists the threads and their expected labels, and Listin
 \begin{tabularx}{\textwidth}{|l|L|L|L|>{\raggedright\arraybackslash}p{2.6cm}|}
 \hline
 \textbf{Thread} & \textbf{What it does} & \textbf{Resource exercised} & \textbf{Expected counter signature} & \textbf{Expected label} \\ \hline
-\code{compute} & 4 independent floating-point multiply--add chains in registers & arithmetic units & many FP operations, negligible misses & COMPUTE \\ \hline
-\code{rand-mem} & reads the buffer at pseudo-random positions & memory latency & about one miss per read at every level; high hidden share on out-of-order cores & MEMORY / last level \\ \hline
-\code{seq-mem} & reads every word of the buffer in order, 8 times & memory bandwidth & about one miss per 64-byte line; latency largely hidden by prefetching & MEMORY (or COMPUTE if fully hidden) \\ \hline
+\code{compute} & 4 independent floating-point multiply--add chains in registers & arithmetic units & many FP operations, negligible misses & COMPUTE / waiting on results \\ \hline
+\code{rand-mem} & reads the buffer at pseudo-random positions & memory latency & about one miss per read at every level; high hidden share on out-of-order cores & MEMORY / off-chip \\ \hline
+\code{seq-mem} & reads every word of the buffer in order, 8 times & memory bandwidth & about one miss per 64-byte line; latency largely hidden by prefetching & COMPUTE / issue, some MEMORY \\ \hline
 \code{sleeper} & sleeps 2\,ms, then a short loop, 50 times & none (thread blocked) & few instructions; mostly voluntary switches & WAITING / blocked \\ \hline
 \code{shared1..3} & the \code{compute} work, all three pinned to one core & the core itself & as \code{compute}; many forced switches & WAITING / preempted ($\approx2/3$) \\ \hline
 main & starts the threads and waits for them & none & few instructions & WAITING / blocked \\ \hline
@@ -350,13 +359,16 @@ static void sleeper(void) {
 }
 \end{lstlisting}
 
-\paragraph{\code{compute}.} Four independent chains let the floating-point unit work in parallel, while each chain waits on its own previous result. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE, with the sub-category showing whether issue or arithmetic waiting dominates.
+\paragraph{\code{compute}.} Four independent chains let the floating-point unit work in parallel, while each chain waits on its own previous result. The thread tests the instruction-mix counters, the peak-throughput price and the arithmetic-wait price: its label should be COMPUTE\,/\,waiting on results.
 
-\paragraph{\code{rand-mem} and \code{seq-mem}.} Random reads defeat prefetching, so almost every load misses at every level and pays the latency of main memory; consecutive iterations are independent, so on out-of-order cores several misses are in flight and part of the latency is hidden ($\Omega>1$). Sequential reads fetch one line per sixteen loads, and prefetchers fetch ahead, so a large share of their latency should be hidden. Together they test the miss counters, the prices, the stall bound and the hidden-delay measure.
+\paragraph{\code{rand-mem} and \code{seq-mem}.} Random reads defeat prefetching, so almost every load misses at every level and pays the latency of main memory; consecutive iterations are independent, so on out-of-order cores several misses are in flight and part of the latency is hidden. Sequential reads fetch one line per sixteen loads, and prefetchers fetch ahead, so most of their latency should be hidden and issue should dominate. Together they test the miss counters, the prices and the memory range.
 
 \paragraph{\code{sleeper}, \code{shared1..3} and main.} The sleeper and the main thread spend most of their lives not running by their own choice, and should be labelled WAITING\,/\,blocked with mostly voluntary switches. The three shared threads run the same arithmetic as \code{compute} but are pinned to one core, so the scheduler must divide it among them: each should be WAITING\,/\,preempted about two thirds of the time, with many forced switches, while its running part still shows the COMPUTE signature of \code{compute}. Comparing \code{compute} with \code{shared1} isolates the effect of sharing a core.
 
-A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around a memory-heavy initialisation, an arithmetic phase and a lookup called thirty times.
+A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, among them random branches for the front end, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around the first use of a new 64\,MB table (expected: SYSTEM\,/\,page faults), an arithmetic phase and a lookup called thirty times.
+
+\subsection{Acceptance test}
+Before any experiment on a board, a script runs these three programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
 
 
 \section{Preliminary test}\label{sec:prelim}
@@ -481,13 +493,13 @@ T3 & 64 MB & 94.8 & DRAM \\ \hline
 
 \paragraph{Blocking.} The sleeper was blocked $99.7\%$ of its lifetime, with 52 voluntary switches (its 50 sleeps plus thread start and exit), and the main thread, which only waits for the others, was blocked $90$--$94\%$. Both received the expected label. The measured blocked time of the sleeper, $120.1$\,ms for fifty requested sleeps of 2\,ms, shows that each sleep lasted about $2.4$\,ms: the harness quantifies the operating system's sleep overshoot, a property of the platform rather than of the program. The main thread was also preempted for $2.5$--$6.4\%$ of its life, while the seven worker threads competed for the cores.
 
-\paragraph{Independent threads.} \code{compute}, \code{rand-mem} and \code{seq-mem} each had a core of their own and ran $95$--$99\%$ of their lifetimes, with no preemption. Without counters, their running time cannot be divided into COMPUTE, MEMORY and STALLED, and the harness labelled them RUNNING, as designed. This is the expected limitation of a virtual machine without counters, not an error: the harness stated at start-up that no counters were found and printed a dash for every quantity it could not measure.
+\paragraph{Independent threads.} \code{compute}, \code{rand-mem} and \code{seq-mem} each had a core of their own and ran $95$--$99\%$ of their lifetimes, with no preemption. Without counters, their running time cannot be divided further, and the harness labelled them RUNNING, as designed. This is the expected limitation of a virtual machine without counters, not an error: the harness stated at start-up that no counters were found and printed a dash for every quantity it could not measure.
 
 \paragraph{Memory tiers.} The sweep recovered four tiers from timing alone (Table~\ref{tab:tiers}), with a $1.9$\,ns first level, a second level of $6$--$8$\,ns up to 4\,MB, a transition at 16\,MB, and DRAM at about $95$\,ns. These values are consistent with a private L1 cache, a shared L2 cache, a system-level cache and DRAM. They show that the tier detection works even when the board, here a virtual machine, exposes no counters.
 
 \paragraph{Repeatability.} Lifetimes and shares varied by a few percent between runs, with one exception: in the third run, \code{rand-mem} was blocked for $11.5\%$ of its lifetime instead of $0.4$--$2.6\%$. The cause was not identified; an interruption by the host system of the virtual machine is the most likely explanation. The harness classified the interval as time not running rather than as slower execution, and the episode illustrates why results should be reported over repeated runs.
 
-\paragraph{Summary.} The test confirms, on an unmodified program, the thread discovery of run mode, the separation of running, preempted and blocked time, the expected WAITING labels and sub-categories, the timing-only memory tiers, and the explicit handling of missing counters. The counter-based parts of the method---the instruction mix, the COMPUTE, MEMORY, STALLED and KERNEL categories, and the visible and hidden memory delays---require a board that exposes its counters, and are the subject of the evaluation on the target boards.
+\paragraph{Summary.} The test confirms, on an unmodified program, the thread discovery of run mode, the separation of running, preempted and blocked time, the expected WAITING labels and sub-categories, the timing-only memory tiers, and the explicit handling of missing counters. The counter-based parts of the method---the instruction mix, the division of the running time into causes, and the hidden memory latency---require a board that exposes its counters.
 
 \section{Application: ORB-SLAM3}\label{sec:orbslam}
 The validation program has threads with known behaviour; a real application tests whether the harness explains code whose behaviour is \emph{not} known in advance. We use ORB-SLAM3~\cite{orbslam3}, a widely used visual SLAM system and a representative workload for localization on a robot. It is a large C++ program (about 30\,000 lines, with the libraries g2o, DBoW2, OpenCV and Eigen) that runs three main threads: \emph{Tracking}, which estimates the camera pose for every image; \emph{LocalMapping}, which inserts keyframes, creates and removes map points and runs a local bundle adjustment; and \emph{LoopClosing}, which detects revisited places and corrects the map.
@@ -522,7 +534,7 @@ LoopClosing & \code{lc-detect} & place recognition \\
 \end{table}
 
 \subsection{Experimental design}
-The input is the EuRoC MAV sequence MH\_01\_easy~\cite{euroc}: 3682 grayscale images ($752\times480$, 20 frames/s) of an industrial hall, with a ground-truth trajectory from a laser tracker. ORB-SLAM3 runs in monocular mode with its viewer off. Its example program sleeps between frames to keep the camera rate, so the Tracking thread is expected to be WAITING / blocked for most of its lifetime; this is the real-time behaviour of the system, and the work of each frame is given by the sections. One build is used in two modes, three runs each:
+The input is the EuRoC MAV sequence MH\_01\_easy~\cite{euroc}: 3682 grayscale images ($752\times480$, 20 frames/s) of an industrial hall, with a ground-truth trajectory from a laser tracker. ORB-SLAM3 runs in monocular mode with its viewer off. Its example program sleeps between frames to keep the camera rate, so the Tracking thread is expected to be WAITING / blocked for most of its lifetime; this is the real-time behaviour of the system, and the work of each frame is given by the sections. One build is used in two modes, five runs each:
 \begin{itemize}
   \item \textbf{Whole program:} ORB-SLAM3 under \code{pmurun} with the checkpoints switched off (\code{PMU\_OFF=1}). Every thread, including those created by the libraries, is explained over its lifetime without any change to the program.
   \item \textbf{Checkpoints:} the same program with the checkpoints on. Each section is explained per call, inside the thread that runs it.
@@ -530,21 +542,55 @@ The input is the EuRoC MAV sequence MH\_01\_easy~\cite{euroc}: 3682 grayscale im
 The conditions of each experiment (kernel, CPU, frequency governor, compiler, temperatures, ORB-SLAM3 commit and a fingerprint of the dataset) are recorded next to the results.
 
 \subsection{Metrics}
-For each thread and section we report the five categories, the cache level of the memory time, and the exposed and hidden memory delay. The \emph{bottleneck} of a thread is the section, among those that contain no other section, with the largest total time (time per call $\times$ calls). The \emph{cost of the checkpoints} is the change in the mean tracking time per frame, which the example program measures itself in both modes. \emph{Accuracy} is the absolute trajectory error (ATE). The ground truth gives the pose of the body (IMU) frame, about 7\,cm from the camera, so it is first moved to the camera with the calibrated camera-to-body transform of the dataset, $p=p_B+R_B\,t_{BS}$. With estimated positions $\hat{p}_i$ matched to these ground-truth positions $p_i$ by time, a similarity transform $(s,R,t)$ is fitted by the method of Umeyama~\cite{umeyama}, because monocular SLAM has no metric scale, and
+For each thread and section we report the categories, the memory range with its off-chip share, and the hidden memory latency. The \emph{bottleneck} of a thread is the section, among those that contain no other section, with the largest total time (time per call $\times$ calls). The \emph{cost of the checkpoints} is the change in the mean tracking time per frame, which the example program measures itself in both modes. \emph{Accuracy} is the absolute trajectory error (ATE). The ground truth gives the pose of the body (IMU) frame, about 7\,cm from the camera, so it is first moved to the camera with the calibrated camera-to-body transform of the dataset, $p=p_B+R_B\,t_{BS}$. With estimated positions $\hat{p}_i$ matched to these ground-truth positions $p_i$ by time, a similarity transform $(s,R,t)$ is fitted by the method of Umeyama~\cite{umeyama}, because monocular SLAM has no metric scale, and
 \begin{equation}
 \mathrm{ATE}=\sqrt{\tfrac{1}{N}\textstyle\sum_{i=1}^{N}\lVert p_i-(sR\hat{p}_i+t)\rVert^2}.
 \end{equation}
-ORB-SLAM3 is not deterministic from run to run, because its threads interleave differently, so the checkpoints are taken to leave accuracy unaffected if the ATE with checkpoints lies within the run-to-run spread without them. Comparing the same sections on the Raspberry Pi~5 and the Jetson Orin Nano shows how the two boards' hardware differences (Table~\ref{tab:platforms}) appear in a real workload.
+ORB-SLAM3 is not deterministic from run to run, because its threads interleave differently, so the checkpoints are taken to leave accuracy unaffected if the ATE with checkpoints lies within the run-to-run spread without them. Comparing the same sections on the Raspberry Pi~5 and the Jetson Nano shows how the two boards' hardware differences (Table~\ref{tab:platforms}) appear in a real workload.
 
 \subsection{Build}
 The original build files target older systems. The C++ standard was raised from C++11 to C++14 and any OpenCV~4 is accepted; Pangolin v0.8 is built with \code{<cstdint>} included explicitly (it is missing from one source file, an error from GCC~13 on); and the tests of the bundled Sophus library, which are not needed and fail with \code{-Werror} on recent compilers, are skipped. The scripts for the build, the dataset, the runs and the analysis are in the repository.
 
+\section{First try on the Raspberry Pi~5}\label{sec:first}
+The first version of the harness (the \emph{first try}) was run on a Raspberry Pi~5 (Cortex-A76, 2.4\,GHz, Linux 6.18, GCC 14.2, \code{performance} governor): 9 runs of the test programs and 10 of ORB-SLAM3. It opened eight counters, scaled their running totals for multiplexing, fitted the miss prices by least squares, and took the smaller of misses $\times$ prices and the back-end stalls as memory time.
+
+\subsection{What was right}
+All threads were found; the three threads sharing a core were preempted $65$--$66\%$ of their lifetime, the sleeper blocked $99.5\%$. The memory latencies repeated closely over 19 sweeps: 2.1\,ns up to 64\,KB, 4.6 at 256\,KB, 15.0--15.7 at 1\,MB, 66--69 at 4\,MB and 113.7--114.2 at 64\,MB. ORB-SLAM3 estimated a pose for 3638 of 3682 frames in every run, with an ATE of $2.65$--$3.52$\,cm without and $2.01$--$3.13$\,cm with checkpoints, and the checkpoints changed the mean tracking time by $-0.3\%$. ORB extraction took 54\% of the measured time of Tracking, and local bundle adjustment 78\% of that of LocalMapping.
+
+\subsection{What was wrong}
+The division of the running time into causes contradicted what was known about the programs (Table~\ref{tab:wrong}). The errors were noticed from these contradictions, not from any message of the harness. Each result was compared with an independent reference: the source code of the test programs, the latencies measured in the same start-up, the limits of the core, and the other runs. The causes were then tested with the unmodified code. Given a counter that had seen one million misses while active 60\% of the time and then sees 50 more, it returns $1.8\times10^{19}$ instead of 50. Its price fit returns $(6.9, 22.5, 218.8)$ cycles for a clean sweep, but $(17,0,232)$, $(0,225,0)$, $(158,0,0)$ or $(0,0,0)$ when one to three of the smallest buffers contain such a value. The code, the raw results and these tests are archived with the harness.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Errors of the first try, their causes and the corrections. m: measured, i: inferred, h: hypothesis.}
+\label{tab:wrong}
+\begin{tabularx}{\columnwidth}{|L|L|L|}
+\hline
+\textbf{Observation} & \textbf{Cause} & \textbf{Correction} \\ \hline
+Counts near $2^{64}$ in short sections & running totals scaled at each reading can fall (m) & each window by itself, signed \\ \hline
+Eight events on six counters & multiplexing: counts are estimates (i) & groups that fit, one per run \\ \hline
+Prices $(98$--$123,0,0)$, $(0,0,0)$, $(0,180,0)$, \ldots\ in 19 runs; \code{rand-mem} MEMORY in one run of three & wrapped counts in the sweep (i); the unmodified fit turns them into exactly these patterns (m) & one level at a time, twice; refuse if inconsistent \\ \hline
+Arithmetic section 66\% MEMORY & the A76 counts all back-end stalls together (m) & memory as a range below them \\ \hline
+\code{compute} without a cause, at exactly 4.0 cycles per pass & operation events missing from the kernel's list (m) & test events directly; rest of the back-end stalls is waiting on results \\ \hline
+\code{seq-mem}: 0.50, 0.19, 8.2 million misses at levels 1--3 & prefetched lines counted only at level 3 (h) & only nested misses are charged \\ \hline
+Peak IPC 2.9 or 3.1 & compiler options (m) & loops in assembly \\ \hline
+\end{tabularx}
+\end{table}
+
+Two of our expectations were also wrong. The section that fills a new table spent about 60\% of its time in the operating system, which provides every page on first use; and \code{seq-mem} is limited mostly by issue, with only 19\% back-end stalls, because the prefetcher brings the data early. A single random read costs about 270 cycles, but \code{rand-mem} spends 37 cycles per read: about seven misses overlap. This is why one price per miss cannot give the memory time, and why the corrected method reports a range.
+
+\subsection{Open question}
+ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes at every start; the front-end counters of the corrected version and runs without address randomisation will test this.
+
+\subsection{State of the corrected version}
+The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only. It has not yet passed the acceptance test on a real board, so no corrected results are given.
+
 \section{Evaluation plan}
-Following the preliminary test, the harness will be evaluated on each target board twice: once alone (the board diagnosis, with no program) and once with the validation program, unchanged, now with hardware counters; then on ORB-SLAM3, per thread and per function. For each board we will report:
+On each target board the acceptance test is run first. Then the harness is run alone (the board diagnosis), with the validation program, and with ORB-SLAM3, per thread and per function. For each board we will report:
 \begin{itemize}
-  \item \textbf{Board profile:} counters found, $IPC_{peak}$, $w_{fp}$, the prices $p_k$, and the memory tiers;
+  \item \textbf{Board profile:} working counters, the prices $a_k$ and $o_k$, and the memory tiers;
   \item \textbf{Label correctness:} whether each thread receives its expected label and sub-category;
-  \item \textbf{Accuracy:} $E$ and $\Omega$ per thread, and the hidden share of memory latency;
+  \item \textbf{Certainty:} the width of the memory range, the unexplained share, and the hidden latency per thread;
   \item \textbf{Scheduling:} whether the shared threads are preempted about two thirds of the time, and the sleeper and main thread are blocked;
   \item \textbf{Repeatability:} the variation of shares across repeated runs;
   \item \textbf{Overhead:} the program's run time with and without the harness.
@@ -553,18 +599,20 @@ Comparing the category tables across boards tests the central claim: that one un
 
 \section{Limitations}
 \begin{itemize}
-  \item \textbf{Shared hardware.} Not every counter describes one thread. Per-thread counters on Linux (cycles, instructions, the core's own cache refills and stall cycles) are saved and restored with the thread, and private caches (L1, and L2 on the Cortex-A76 and A78AE) serve only the running thread, so these values are measured per thread. A cache shared by several cores (L3 on the Pi~5 and Jetson) is different: a thread's own misses in it are counted, but how many of them were caused by other threads evicting its data cannot be separated. On the ESP32-P4 and GAP9 the counters belong to the whole core. Values that depend on shared resources are therefore reported as shared, and any per-thread value derived from them (for example from the thread's memory time or L1 misses) is an estimate, never a measured fact. The harness reads the cache sharing from the operating system and marks shared levels in its output. Isolating threads with locks was rejected: it slows the program, changes the behaviour being measured, and most boards give no control over shared hardware.
-  \item \textbf{Checkpoint cost.} Each checkpoint reads every counter (one system call per counter on Linux); sections much shorter than a few microseconds should be grouped into larger ones.
-  \item \textbf{Counter multiplexing.} With more events than counters, counts are estimated from the fraction of time each was active; very short threads may have imprecise counts.
-  \item \textbf{General stall event on the Cortex-A76.} The bound $\min(C_{model},S)$ removes stalls with no counted misses, but a thread that mixes misses with long-latency arithmetic may attribute some arithmetic stalls to memory.
-  \item \textbf{Arithmetic wait is an upper bound per operation.} $w_{fp}$ is measured for fully dependent operations; it is capped by the cycles left, and only floating-point and SIMD operations are priced. Integer division and other long-latency operations remain in STALLED.
-  \item \textbf{Clock frequency.} $\tau$ is measured once; boards should run with a fixed (performance) frequency governor while measuring.
-  \item \textbf{Caches the core cannot see.} A system-level cache outside the CPU cluster, such as the Jetson Orin Nano's, is not counted by core events; its hits appear as main-memory accesses with a lower average price.
-  \item \textbf{Microcontrollers.} On the ESP32-P4 the counters are per core, so a profile covers everything the core ran; each task's share comes from FreeRTOS, and waiting is not split into preempted and blocked. GAP9's main core runs one thread and has no memory events. The ESP32-P4 instruction counter and task statistics, and the GAP9 build files, remain to be confirmed on hardware.
+  \item \textbf{Shared hardware.} Not every counter describes one thread. Per-thread counters on Linux (cycles, instructions, the core's own cache refills and stall cycles) are saved and restored with the thread, and private caches (L1, and L2 on the Cortex-A76) serve only the running thread, so these values are measured per thread. A cache shared by several cores (L3 on the Raspberry Pi~5, L2 on the Jetson Nano) is different: a thread's own misses in it are counted, but how many of them were caused by other threads evicting its data cannot be separated. On the ESP32-P4 and GAP9 the counters belong to the whole core. Values that depend on shared resources are therefore reported as shared, and any per-thread value derived from them (for example from the thread's memory time or L1 misses) is an estimate, never a measured fact. The harness reads the cache sharing from the operating system and names shared levels in its output. Isolating threads with locks was rejected: it slows the program, changes the behaviour being measured, and most boards give no control over shared hardware.
+  \item \textbf{Checkpoint cost.} Each checkpoint makes four system calls on Linux; sections of only a few microseconds should be grouped into larger ones.
+  \item \textbf{Several runs for all details.} The instruction mix and front-end details come from further runs of the program, not from the run whose time is divided.
+  \item \textbf{Memory is an estimate on most cores.} Only cores with a separate memory-stall event measure it. Elsewhere it is a range, which is wide when a program mixes dependent and independent misses.
+  \item \textbf{Address translation.} At large sizes most random reads also need a page-table walk, so the main-memory price includes it; a further pass counts the walks and bounds their cost.
+  \item \textbf{Arithmetic on cores without stall counters.} $w_{fp}$ is measured for fully dependent operations and only floating-point and SIMD operations are priced; other long operations remain in UNEXPLAINED.
+  \item \textbf{Busy waiting.} A program that spins on a lock or polls a device executes instructions, so it appears as COMPUTE; only a checkpoint around the wait can reveal it.
+  \item \textbf{Clock frequency.} $\tau$ is measured once; boards should run with a fixed (performance) frequency governor. A change is detected and reported, not corrected.
+  \item \textbf{Caches the core cannot see.} A system-level cache outside the CPU cluster, as on some systems-on-chip, is not counted by core events; its hits appear as main-memory accesses with a lower average price.
+  \item \textbf{Microcontrollers.} On the ESP32-P4 the counters are per core, so a profile covers everything the core ran; each task's share comes from FreeRTOS, and waiting is not split into preempted and blocked. GAP9's main core runs one thread, has scratchpad memory instead of data caches, and counts one event at a time, so the program is run once per event. Both platform sections remain to be confirmed on hardware.
 \end{itemize}
 
 \section{Conclusion}
-We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its five categories are the same on every board, its sub-categories expose the detail each board offers, and it distinguishes visible from hidden delays and preempted from blocked time. A preliminary test on a laptop, without counters, confirmed the thread discovery, the scheduling categories and the timing-only memory tiers. Checkpoints extend the same explanation to any part of a program. The next steps are to run the board diagnosis, the validation program and the checkpoint example on the four target boards, to profile ORB-SLAM3 per thread and per function, and to extend the GAP9 port to the cluster cores.
+We presented a small, portable harness that profiles how a board runs any program. It separates what is known about the \emph{board}, obtained once by a hardware sweep, from what is counted about each \emph{thread} while the program runs, and compares the expected time of the counted work with the measured time. On Linux boards it requires no change to the program and finds every thread itself. Its categories are the same on every board, and it states for each value whether it is measured, estimated or unknown. Checkpoints extend the same explanation to any part of a program. A preliminary test on a laptop and a first try on the Raspberry Pi~5 confirmed the thread discovery, the scheduling categories and the memory latencies. The first try also showed that complete-looking tables can be wrong: its division of the running time failed on programs with known behaviour. The corrected method follows from that analysis. The next steps are to pass the acceptance test on the Raspberry Pi~5, to repeat the test programs and ORB-SLAM3 there, and to continue with the Jetson Nano, the ESP32-P4 and the GAP9.
 
 \begin{thebibliography}{99}\small
 \bibitem{lmbench} L.~McVoy and C.~Staelin, ``lmbench: Portable tools for performance analysis,'' in \emph{Proc. USENIX Annual Technical Conference}, 1996.
@@ -577,6 +625,7 @@ We presented a small, portable harness that profiles how a board runs any progra
 \bibitem{orbslam3} C.~Campos, R.~Elvira, J.~J.~G\'omez~Rodr\'iguez, J.~M.~M.~Montiel, and J.~D.~Tard\'os, ``ORB-SLAM3: An accurate open-source library for visual, visual--inertial, and multimap SLAM,'' \emph{IEEE Transactions on Robotics}, vol.~37, no.~6, pp.~1874--1890, 2021.
 \bibitem{euroc} M.~Burri, J.~Nikolic, P.~Gohl, T.~Schneider, J.~Rehder, S.~Omari, M.~W.~Achtelik, and R.~Siegwart, ``The EuRoC micro aerial vehicle datasets,'' \emph{The International Journal of Robotics Research}, vol.~35, no.~10, pp.~1157--1163, 2016.
 \bibitem{umeyama} S.~Umeyama, ``Least-squares estimation of transformation parameters between two point patterns,'' \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, vol.~13, no.~4, pp.~376--380, 1991.
+\bibitem{armpmu} Linux kernel source, \code{drivers/perf/arm\_pmuv3.c}, function \code{armv8pmu\_event\_attr\_is\_visible}, commit \code{f0457033}.
 \bibitem{gapsdk} GreenWaves Technologies, \emph{GAP SDK and PMSIS API documentation}.
 \end{thebibliography}
 

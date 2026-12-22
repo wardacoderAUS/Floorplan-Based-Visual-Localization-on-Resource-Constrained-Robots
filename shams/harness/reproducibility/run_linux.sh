@@ -1,60 +1,71 @@
 #!/usr/bin/env bash
-# run_linux.sh - reproduce the harness experiment on any Linux machine
-# (Raspberry Pi 5, Jetson Orin Nano, a laptop, or Linux inside Docker).
+# run_linux.sh - the test-program experiment on any Linux machine
+# (Raspberry Pi 5, Jetson Nano, a laptop, or Linux inside Docker).
 #
-#   usage:  bash reproducibility/run_linux.sh <name> [runs]
-#   e.g.:   bash reproducibility/run_linux.sh raspberry-pi-5 3
+#   usage:  bash reproducibility/run_linux.sh <board> [runs]        (from shams/harness)
+#   e.g.:   bash reproducibility/run_linux.sh raspberry-pi-5 5
 #
-# It records the machine's conditions, builds the harness, and saves in
-#   experiments/<date>-<name>/
-#     system.txt          the machine and its settings
-#     1-board-only/       harness only, no test program: the hardware diagnosis (sweep)
+# Saves in experiments/<board>/test-programs/ (it refuses to overwrite an existing result):
+#     system.txt          the machine and its settings, before and after
+#     acceptance/         the acceptance test: can the harness be trusted on this board?
+#                         If it fails, nothing is run or saved (ACCEPT=skip leaves the test out)
+#     1-board-only/       harness only, no test program: counters, prices, memory levels
 #     2-test-program/     the test program (workload.c) run unchanged under pmurun
 #     3-checkpoints/      checkpoints_example.c: parts of one program measured separately
-# each pass runs <runs> times (default 3); every run also saves a CSV (run<i>.csv).
-# Run it from the harness/ folder. Set OUT=<folder> to choose the output folder.
+# Everything is kept, so that tries can be compared later. Every part runs <runs> times (default 5): output.txt, run<i>.csv, sweep<i>.csv (the raw calibration). The other groups of counters
+# (instruction mix, mispredicts ...) are then counted in one extra run each: detail.txt, pass<p>.csv.
+# OUT=<folder> chooses another output folder.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE="$HERE/../pmu_harness"
-NAME=${1:?"give a name for this machine, e.g. raspberry-pi-5"}
-RUNS=${2:-3}
-OUT=${OUT:-"$HERE/../experiments/$(date +%Y%m%d-%H%M)-$NAME"}
-mkdir -p "$OUT"
+. "$HERE/conditions.sh"
+NAME=${1:?"give the board's name, e.g. raspberry-pi-5"}
+RUNS=${2:-5}
+OUT=${OUT:-"$HERE/../experiments/$NAME/test-programs"}
+refuse_overwrite "$OUT"
 
-# 1. the conditions of the run: everything needed to compare or repeat it
-temps() { cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | tr '\n' ' '; echo; }
-{
-  echo "== date";               date
-  echo "== kernel";             uname -a
-  echo "== os";                 cat /etc/os-release 2>/dev/null
-  cat /etc/nv_tegra_release 2>/dev/null                       # Jetson only
-  echo "== cpu";                lscpu 2>/dev/null || cat /proc/cpuinfo
-  echo "== cores";              nproc
-  echo "== frequency governor"; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
-  echo "== perf_event_paranoid";cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null
-  echo "== counter devices";    ls /sys/bus/event_source/devices/ 2>/dev/null
-  echo "== ARM events listed";  ls /sys/bus/event_source/devices/armv8*/events 2>/dev/null | tr '\n' ' '; echo
-  echo "== compiler";           gcc --version | head -1
-  echo "== temperatures before (milli-degC)"; temps
-} > "$OUT/system.txt" 2>&1
+# 1. the acceptance test, before anything is saved
+ACC=$(mktemp -d)/acceptance
+if [ "${ACCEPT:-run}" != skip ]; then
+  python3 "$HERE/../acceptance/acceptance.py" "$ACC" || {
+    echo; echo "The acceptance test did not pass: no experiment was run and nothing was saved in experiments/."
+    echo "The output of the test is in $ACC"
+    exit 1; }
+fi
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+[ -d "$ACC" ] && mv "$ACC" "$OUT/acceptance"
 
-# 2. build (same flags on every machine)
+# 2. the conditions of the run
+conditions_before > "$OUT/system.txt" 2>&1
+
+# 3. build (same flags on every machine)
 gcc -O2 "$CODE/pmu.c" "$CODE/pmurun.c" -o "$OUT/pmurun" -pthread -lm || exit 1
 gcc -O2 "$CODE/workload.c" -o "$OUT/workload" -pthread || exit 1
 gcc -O2 "$CODE/pmu.c" "$CODE/checkpoints_example.c" -o "$OUT/checkpoints" -pthread -lm || exit 1
 
-# 3. three passes, RUNS times each
-pass() {                       # pass <folder> <command...>
+# 4. run
+part() {                       # part <folder> <command...>
   local dir="$OUT/$1"; shift; mkdir -p "$dir"
   for i in $(seq 1 "$RUNS"); do
     echo "########## run $i of $RUNS ##########"
-    PMU_CSV="$dir/run$i.csv" "$@"
+    PMU_CSV="$dir/run$i.csv" PMU_SWEEP="$dir/sweep$i.csv" "$@"
   done 2>&1 | tee "$dir/output.txt"
 }
-pass 1-board-only   "$OUT/pmurun"
-pass 2-test-program "$OUT/pmurun" "$OUT/workload"
-pass 3-checkpoints  "$OUT/checkpoints"
+detail() {                     # detail <folder> <command...>: one run per further group of counters
+  local dir="$OUT/$1" n; shift
+  n=$(sed -n 's/^pass: *[0-9]* of \([0-9]*\).*/\1/p' "$dir/output.txt" | head -1)
+  for p in $(seq 2 "${n:-1}"); do
+    echo "########## counters: pass $p of $n ##########"
+    PMU_PASS=$p PMU_CSV="$dir/pass$p.csv" PMU_SWEEP="$dir/sweep-pass$p.csv" "$@"
+  done > "$dir/detail.txt" 2>&1
+  [ -s "$dir/detail.txt" ] || rm -f "$dir/detail.txt"
+}
+cd "$OUT"                      # short program names in the output
+part 1-board-only   ./pmurun
+part 2-test-program ./pmurun ./workload;  detail 2-test-program ./pmurun ./workload
+part 3-checkpoints  ./checkpoints;        detail 3-checkpoints  ./checkpoints
 
-echo "== temperatures after (milli-degC)" >> "$OUT/system.txt"; temps >> "$OUT/system.txt"
+conditions_after >> "$OUT/system.txt" 2>&1
+keep_code "$OUT"
 rm -f "$OUT/pmurun" "$OUT/workload" "$OUT/checkpoints"
 echo "saved in $OUT"

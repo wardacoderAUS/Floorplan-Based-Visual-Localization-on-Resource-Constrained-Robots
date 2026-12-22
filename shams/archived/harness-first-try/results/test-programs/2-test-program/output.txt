@@ -1,0 +1,201 @@
+########## run 1 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.88 instructions/cycle | L1 miss +0.0 cycles | L2 miss +0.0 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.3ns | T3 RAM 4096KB=68.9ns RAM 16384KB=100.3ns RAM 65536KB=114.1ns
+
+=== program: experiments/02-raspberry-pi-5/workload   exit code 0   run time 221.7 ms   threads 8 ===
+
+-- what the code did (- = not counted on this board) --
+thread            Minstr   IPC |   loads  stores     int      fp    simd  branch | mispred |   L1/kI   L2/kI   L3/kI
+workload           28.27  1.99 |       -       -       -       -       -   14.9% |    0.0% |     0.1     0.1     0.1
+compute           199.97  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+rand-mem           63.84  0.21 |       -       -       -       -       -   12.5% |    0.0% |   125.5   125.9   120.0
+seq-mem           536.79  2.30 |       -       -       -       -       -   25.0% |    0.0% |     0.9     0.4    15.3
+sleeper             0.01  0.09 |       -       -       -       -       -   17.3% |    0.0% |    41.4   121.8    62.7
+shared1           199.99  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared2           200.03  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared3           200.04  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+----
+ALL              1428.93  1.20 |       -       -       -       -       -   21.4% |    0.0% |     6.0     5.8    11.1
+(ops and branches: % of instructions; mispred: % of branches; misses per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+thread            time ms |  COMPUTE   MEMORY  STALLED   KERNEL  WAITING | label
+workload           221.59 |     1.9%     0.0%     0.8%     5.5%    91.9% | WAITING / blocked
+compute             67.02 |    43.3%     0.0%    56.5%     0.2%     0.1% | STALLED
+rand-mem           125.36 |     7.4%     0.0%    92.2%     0.3%     0.1% | STALLED
+seq-mem             97.96 |    79.5%     0.0%    20.0%     0.2%     0.3% | COMPUTE / issue
+sleeper            113.08 |     0.0%     0.0%     0.0%     0.5%    99.5% | WAITING / blocked
+shared1            191.83 |    15.1%     0.0%    19.7%     0.1%    65.1% | WAITING / preempted
+shared2            199.10 |    14.6%     0.0%    19.0%     0.1%    66.4% | WAITING / preempted
+shared3            193.55 |    15.0%     0.0%    19.5%     0.1%    65.4% | WAITING / preempted
+----
+ALL               1209.50 |    17.1%     0.0%    23.8%     1.2%    57.9% | WAITING / preempted
+
+-- sub-categories (the detail this board can give) --
+thread         |   issue   arith |  L1miss  L2miss L3miss* | preempt blocked | explained overlap
+workload       |    1.9%       - |    0.0%    0.0%    0.0% |    4.5%   87.4% |       69%       -
+compute        |   43.3%       - |    0.0%    0.0%    0.0% |    0.0%    0.1% |       43%       -
+rand-mem       |    7.4%       - |    0.0%    0.0%    0.0% |    0.0%    0.0% |        7%       -
+seq-mem        |   79.5%       - |    0.0%    0.0%    0.0% |    0.2%    0.1% |       80%       -
+sleeper        |    0.0%       - |    0.0%    0.0%    0.0% |    8.8%   90.7% |        3%       -
+shared1        |   15.1%       - |    0.0%    0.0%    0.0% |   65.1%    0.0% |       43%       -
+shared2        |   14.6%       - |    0.0%    0.0%    0.0% |   66.3%    0.0% |       43%       -
+shared3        |   15.0%       - |    0.0%    0.0%    0.0% |   65.4%    0.0% |       43%       -
+----
+ALL            |   17.1%       - |    0.0%    0.0%    0.0% |   33.4%   24.5% |       42%       -
+(explained: share of running cycles the counted work accounts for; overlap: misses in flight)
+(* shared cache: each thread's own misses are counted, but the extra misses it suffers because
+   other threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory total = every miss's full latency; exposed = the core stopped;
+   hidden = covered by other work (pipelining, misses in parallel) --
+thread         |  mem total    exposed     hidden  hidden% |  preempted    blocked | forced-sw volunt-sw
+workload       |      0.000      0.000      0.000       0% |      9.942    193.619 |         1        15
+compute        |      0.000      0.000      0.000       0% |      0.000      0.060 |         0         2
+rand-mem       |      0.000      0.000      0.000       0% |      0.038      0.037 |         4         2
+seq-mem        |      0.000      0.000      0.000       0% |      0.222      0.055 |         3         2
+sleeper        |      0.000      0.000      0.000       0% |      9.933    102.582 |         0        52
+shared1        |      0.000      0.000      0.000       0% |    124.812      0.060 |        21         2
+shared2        |      0.000      0.000      0.000       0% |    132.080      0.050 |        24         2
+shared3        |      0.000      0.000      0.000       0% |    126.551      0.000 |        25         2
+----
+ALL            |      0.000      0.000      0.000       0% |    403.625    296.417 |        78        79
+saved experiments/02-raspberry-pi-5/2-test-program/run1.csv
+(ALL = the threads added up: a program can use several cores at once, so its time can
+ exceed the run time; - = not counted, or the kernel does not split waiting)
+########## run 2 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.87 instructions/cycle | L1 miss +111.5 cycles | L2 miss +0.0 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.6ns | T3 RAM 4096KB=67.6ns RAM 16384KB=100.7ns RAM 65536KB=114.1ns
+
+=== program: experiments/02-raspberry-pi-5/workload   exit code 0   run time 223.1 ms   threads 8 ===
+
+-- what the code did (- = not counted on this board) --
+thread            Minstr   IPC |   loads  stores     int      fp    simd  branch | mispred |   L1/kI   L2/kI   L3/kI
+workload           28.45  2.00 |       -       -       -       -       -   14.8% |    0.0% |     0.1     0.1     0.1
+compute           199.96  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+rand-mem           63.86  0.21 |       -       -       -       -       -   12.6% |    0.0% |   124.9   124.8   120.0
+seq-mem           536.79  2.30 |       -       -       -       -       -   25.0% |    0.0% |     0.9     0.4    15.2
+sleeper             0.01  0.11 |       -       -       -       -       -   17.3% |    0.0% |    42.2   114.4    48.5
+shared1           199.99  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared2           200.03  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared3           200.02  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+----
+ALL              1429.11  1.21 |       -       -       -       -       -   21.4% |    0.0% |     5.9     5.7    11.1
+(ops and branches: % of instructions; mispred: % of branches; misses per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+thread            time ms |  COMPUTE   MEMORY  STALLED   KERNEL  WAITING | label
+workload           222.93 |     1.9%     0.1%     0.7%     5.5%    91.8% | WAITING / blocked
+compute             67.01 |    43.3%     0.0%    56.3%     0.2%     0.1% | STALLED
+rand-mem           124.44 |     7.5%    91.8%     0.4%     0.3%     0.0% | MEMORY / L1 misses
+seq-mem             98.03 |    79.5%    18.8%     1.1%     0.3%     0.3% | COMPUTE / issue
+sleeper            114.35 |     0.0%     0.0%     0.0%     0.5%    99.5% | WAITING / blocked
+shared1            198.33 |    14.6%     0.0%    19.0%     0.1%    66.2% | WAITING / preempted
+shared2            197.08 |    14.7%     0.0%    19.1%     0.1%    66.0% | WAITING / preempted
+shared3            193.48 |    15.0%     0.0%    19.5%     0.1%    65.4% | WAITING / preempted
+----
+ALL               1215.64 |    17.1%    23.5%     0.1%     1.2%    58.1% | WAITING / preempted
+
+-- sub-categories (the detail this board can give) --
+thread         |   issue   arith |  L1miss  L2miss L3miss* | preempt blocked | explained overlap
+workload       |    1.9%       - |    0.1%    0.0%    0.0% |    5.1%   86.8% |       72%    1.0x
+compute        |   43.3%       - |    0.0%    0.0%    0.0% |    0.0%    0.1% |       43%    1.0x
+rand-mem       |    7.5%       - |   91.8%    0.0%    0.0% |    0.0%    0.0% |      100%    3.2x
+seq-mem        |   79.5%       - |   18.8%    0.0%    0.0% |    0.3%    0.1% |       99%    1.3x
+sleeper        |    0.0%       - |    0.0%    0.0%    0.0% |    9.7%   89.7% |       23%    2.6x
+shared1        |   14.6%       - |    0.0%    0.0%    0.0% |   66.2%    0.0% |       43%    1.0x
+shared2        |   14.7%       - |    0.0%    0.0%    0.0% |   66.0%    0.0% |       43%    1.0x
+shared3        |   15.0%       - |    0.0%    0.0%    0.0% |   65.4%    0.0% |       43%    1.0x
+----
+ALL            |   17.1%       - |   23.5%    0.0%    0.0% |   33.8%   24.4% |      100%    1.4x
+(explained: share of running cycles the counted work accounts for; overlap: misses in flight)
+(* shared cache: each thread's own misses are counted, but the extra misses it suffers because
+   other threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory total = every miss's full latency; exposed = the core stopped;
+   hidden = covered by other work (pipelining, misses in parallel) --
+thread         |  mem total    exposed     hidden  hidden% |  preempted    blocked | forced-sw volunt-sw
+workload       |      0.141      0.141      0.000       0% |     11.274    193.465 |         0        14
+compute        |      0.009      0.009      0.000       0% |      0.000      0.061 |         0         2
+rand-mem       |    371.064    114.245    256.818      69% |      0.009      0.018 |         1         2
+seq-mem        |     23.239     18.417      4.823      21% |      0.280      0.051 |         3         2
+sleeper        |      0.015      0.006      0.009      62% |     11.138    102.616 |         0        52
+shared1        |      0.007      0.007      0.000       0% |    131.320      0.031 |        22         2
+shared2        |      0.004      0.004      0.000       0% |    130.083      0.000 |        21         2
+shared3        |      0.004      0.004      0.000       0% |    126.516      0.000 |        23         2
+----
+ALL            |    394.484    285.377    109.107      28% |    410.680    296.182 |        70        78
+saved experiments/02-raspberry-pi-5/2-test-program/run2.csv
+(ALL = the threads added up: a program can use several cores at once, so its time can
+ exceed the run time; - = not counted, or the kernel does not split waiting)
+########## run 3 of 3 ##########
+counters: cycles instructions L1-misses L2-misses L3-misses memory-stall-cycles branches mispredicts
+prices:   peak 2.90 instructions/cycle | L1 miss +0.0 cycles | L2 miss +0.0 cycles | L3 miss +0.0 cycles
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=2.1ns RAM 16KB=2.1ns RAM 64KB=2.1ns | T1 RAM 256KB=4.6ns | T2 RAM 1024KB=15.5ns | T3 RAM 4096KB=67.2ns | T4 RAM 16384KB=101.3ns RAM 65536KB=114.0ns
+
+=== program: experiments/02-raspberry-pi-5/workload   exit code 0   run time 223.1 ms   threads 8 ===
+
+-- what the code did (- = not counted on this board) --
+thread            Minstr   IPC |   loads  stores     int      fp    simd  branch | mispred |   L1/kI   L2/kI   L3/kI
+workload           28.24  1.97 |       -       -       -       -       -   14.9% |    0.0% |     0.1     0.1     0.1
+compute           200.07  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+rand-mem           63.88  0.21 |       -       -       -       -       -   12.6% |    0.0% |   124.8   125.5   119.9
+seq-mem           536.79  2.30 |       -       -       -       -       -   25.0% |    0.0% |     0.9     0.4    15.3
+sleeper             0.01  0.09 |       -       -       -       -       -   17.3% |    0.0% |    44.0   121.8    52.2
+shared1           200.02  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared2           199.99  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+shared3           200.01  1.25 |       -       -       -       -       -   20.0% |    0.0% |     0.0     0.0     0.0
+----
+ALL              1429.02  1.21 |       -       -       -       -       -   21.4% |    0.0% |     5.9     5.7    11.1
+(ops and branches: % of instructions; mispred: % of branches; misses per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+thread            time ms |  COMPUTE   MEMORY  STALLED   KERNEL  WAITING | label
+workload           222.94 |     1.8%     0.0%     0.9%     5.4%    92.0% | WAITING / blocked
+compute             67.07 |    42.9%     0.0%    56.6%     0.3%     0.1% | STALLED
+rand-mem           124.57 |     7.4%     0.0%    92.3%     0.3%     0.0% | STALLED
+seq-mem             98.14 |    78.7%     0.0%    20.7%     0.2%     0.4% | COMPUTE / issue
+sleeper            114.47 |     0.0%     0.0%     0.0%     0.5%    99.5% | WAITING / blocked
+shared1            197.28 |    14.6%     0.0%    19.3%     0.1%    66.0% | WAITING / preempted
+shared2            198.12 |    14.5%     0.0%    19.2%     0.1%    66.2% | WAITING / preempted
+shared3            193.61 |    14.9%     0.0%    19.6%     0.1%    65.4% | WAITING / preempted
+----
+ALL               1216.19 |    16.9%     0.0%    23.8%     1.1%    58.2% | WAITING / preempted
+
+-- sub-categories (the detail this board can give) --
+thread         |   issue   arith |  L1miss  L2miss L3miss* | preempt blocked | explained overlap
+workload       |    1.8%       - |    0.0%    0.0%    0.0% |    5.1%   86.9% |       68%       -
+compute        |   42.9%       - |    0.0%    0.0%    0.0% |    0.0%    0.1% |       43%       -
+rand-mem       |    7.4%       - |    0.0%    0.0%    0.0% |    0.0%    0.0% |        7%       -
+seq-mem        |   78.7%       - |    0.0%    0.0%    0.0% |    0.3%    0.1% |       79%       -
+sleeper        |    0.0%       - |    0.0%    0.0%    0.0% |    9.8%   89.6% |        3%       -
+shared1        |   14.6%       - |    0.0%    0.0%    0.0% |   66.0%    0.0% |       43%       -
+shared2        |   14.5%       - |    0.0%    0.0%    0.0% |   66.2%    0.0% |       43%       -
+shared3        |   14.9%       - |    0.0%    0.0%    0.0% |   65.4%    0.0% |       43%       -
+----
+ALL            |   16.9%       - |    0.0%    0.0%    0.0% |   33.8%   24.4% |       42%       -
+(explained: share of running cycles the counted work accounts for; overlap: misses in flight)
+(* shared cache: each thread's own misses are counted, but the extra misses it suffers because
+   other threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory total = every miss's full latency; exposed = the core stopped;
+   hidden = covered by other work (pipelining, misses in parallel) --
+thread         |  mem total    exposed     hidden  hidden% |  preempted    blocked | forced-sw volunt-sw
+workload       |      0.000      0.000      0.000       0% |     11.376    193.631 |         0        14
+compute        |      0.000      0.000      0.000       0% |      0.033      0.059 |         2         2
+rand-mem       |      0.000      0.000      0.000       0% |      0.014      0.027 |         1         2
+seq-mem        |      0.000      0.000      0.000       0% |      0.313      0.052 |         3         2
+sleeper        |      0.000      0.000      0.000       0% |     11.273    102.615 |         0        52
+shared1        |      0.000      0.000      0.000       0% |    130.245      0.037 |        22         2
+shared2        |      0.000      0.000      0.000       0% |    131.105      0.000 |        22         2
+shared3        |      0.000      0.000      0.000       0% |    126.591      0.000 |        25         2
+----
+ALL            |      0.000      0.000      0.000       0% |    411.013    296.357 |        75        78
+saved experiments/02-raspberry-pi-5/2-test-program/run3.csv
+(ALL = the threads added up: a program can use several cores at once, so its time can
+ exceed the run time; - = not counted, or the kernel does not split waiting)

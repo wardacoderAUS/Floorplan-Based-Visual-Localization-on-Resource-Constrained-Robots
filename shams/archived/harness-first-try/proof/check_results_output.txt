@@ -1,0 +1,103 @@
+PART A: RESULTS THAT AGREE WITH THEIR REFERENCE
+
+A1. Memory latencies
+   Reference: the cache sizes reported by lscpu (64 KB L1 and 512 KB L2 per core, 2 MB L3), and repetition over 19 runs
+           4 KB:   2.1 to   2.1 ns
+          16 KB:   2.1 to   2.1 ns
+          64 KB:   2.1 to   2.1 ns
+         256 KB:   4.6 to   4.7 ns
+        1024 KB:  15.0 to  15.7 ns
+        4096 KB:  66.3 to  68.9 ns
+       16384 KB:  99.7 to 102.3 ns
+       65536 KB: 113.7 to 114.2 ns
+   AGREES     each step lies between two cache sizes; the largest spread over 19 runs is 5%
+
+A2. Three threads on one core
+   Reference: each can run one third of the time, so it must wait two thirds (66.7%)
+   AGREES     waiting 65.1 to 66.4%
+
+A3. The sleeper
+   Reference: it sleeps 50 x 2 ms = 100 ms and works a few microseconds
+   AGREES     waiting 99.5 to 99.5%
+
+A4. L1 misses of rand-mem
+   Reference: workload.c makes 8.00 M random reads in 64 MB; about 0.1% can hit the 64 KB L1
+   AGREES     8.009, 7.976, 7.970 M: within 1%, but two of three are below 7.99 M: estimates, not counts
+
+PART B: RESULTS THAT DISAGREE WITH THEIR REFERENCE
+
+B1. Size of the counts
+   Reference: a core cannot cause more misses, instructions or mispredicts than about 8 per cycle
+      orbslam3      LocalMapping  lm-kf-cull     instructions  runs 1,5
+      orbslam3      LocalMapping  lm-new-points  L2-misses     runs 1,2,3,4,5
+      orbslam3      LocalMapping  lm-new-points  L3-misses     runs 1,2,3,4,5
+      orbslam3      LocalMapping  lm-point-cull  mispredicts   runs 1,2,3,4,5
+      test-programs main          compute        L1-misses     runs 1,2,3
+      test-programs main          compute        L2-misses     runs 1,2,3
+      test-programs main          compute        L3-misses     runs 1,2,3
+      test-programs main          init           L1-misses     runs 1,2,3
+      test-programs main          init           L2-misses     runs 1,2,3
+   DISAGREES  9 kinds of rows hold an impossible count
+      example: checkpoint compute, L1 misses = 18446744073709539328 = 2^64 -12288, in 5.0 ms
+
+B2. Miss prices
+   Reference: the latencies of A1: they were measured in the same start-ups and did not change
+      L1/L2/L3 >0/0/0         12 runs: (98, 0, 0); (98.9, 0, 0); (110.2, 0, 0); (111.4, 0, 0); (111.5, 0, 0); (112.4, 0, 0); (112.5, 0, 0); (113, 0, 0); (113.9, 0, 0); (122.6, 0, 0); (175.3, 0, 0)
+      L1/L2/L3 0/0/0           5 runs: (0, 0, 0)
+      L1/L2/L3 >0/0/>0         1 runs: (15.6, 0, 245.1)
+      L1/L2/L3 0/>0/0          1 runs: (0, 180.3, 0)
+   DISAGREES  4 different kinds of prices in 19 start-ups; a price of 0 means that memory is free
+
+B3. Label of rand-mem
+   Reference: the source code: nothing but random reads in 64 MB; and the runs must agree with each other
+   DISAGREES  run 1: STALLED (299 M cycles); run 2: MEMORY / L1 misses (297 M cycles); run 3: STALLED (297 M cycles)
+
+B4. MEMORY share of ORB-SLAM3's LocalMapping
+   Reference: five runs of the same program on the same input, with the same times
+   DISAGREES  40.7 / 0.0 / 0.0 / 37.0 / 39.7 %; lifetimes 194.1 to 194.4 s
+
+B5. Checkpoint compute
+   Reference: the source code: 3 M passes of two multiply-adds on two variables; no array, no memory access
+   DISAGREES  MEMORY 65.7 / 65.6 / 65.5 %
+      its back-end stalls are 66.6 / 66.9 / 66.8 % of its cycles: MEMORY is simply this counter
+
+B6. Thread compute
+   Reference: the source code: 40 M passes over four independent chains, each step needs the previous result
+   DISAGREES  label STALLED; 4.01/4.00/4.00 cycles per pass; back-end stalls 90.0/90.0/90.0 M with 186/188/182 L1 misses
+      so STALL_BACKEND, printed as 'memory-stall-cycles', also counts waits that have nothing to do with memory
+
+B7. Instruction mix
+   Reference: every program loads, adds and multiplies
+   DISAGREES  never counted in any run: loads, stores, int-ops, fp-ops, simd-ops
+
+B8. Misses of seq-mem
+   Reference: a read that misses L1 and L2 reaches L3, so L1 >= L2 >= L3; the program reads 8 x 64 MB / 64 B = 8.39 M lines
+   DISAGREES  L1 0.50, L2 0.19, L3 8.21 M
+
+B9. Cost of one random read
+   Reference: the pointer chase of A1: 274 cycles for one read at a time in 64 MB
+   DISAGREES  rand-mem spends 37 cycles per read, so about 7 reads overlap: one price per miss cannot give its memory time
+
+B10. Peak instructions per cycle
+   Reference: a property of the core, the same for every program
+      orbslam3/1-whole-program         2.87 to 2.88
+      orbslam3/2-checkpoints           3.06 to 3.08
+      test-programs/1-board-only       2.87 to 2.88
+      test-programs/2-test-program     2.87 to 2.90
+      test-programs/3-checkpoints      2.88 to 2.89
+   DISAGREES  ORB-SLAM3 with checkpoints compiles pmu.c with -O3 -march=native, everything else with -O2
+
+PART C: OPEN
+
+C1. orb-extract
+   Reference: the same images and the same instructions in every run
+      run 1: 14.51 ms, 34.47 M cycles, 64.33 M instructions, 7.29 M back-end stalls, 195 k mispredicts
+      run 2: 12.36 ms, 29.34 M cycles, 64.25 M instructions, 7.92 M back-end stalls, 196 k mispredicts
+      run 3: 14.54 ms, 34.53 M cycles, 64.32 M instructions, 7.30 M back-end stalls, 197 k mispredicts
+      run 4: 14.52 ms, 34.51 M cycles, 64.34 M instructions, 7.34 M back-end stalls, 197 k mispredicts
+      run 5: 12.37 ms, 29.35 M cycles, 64.22 M instructions, 7.94 M back-end stalls, 195 k mispredicts
+      two speeds, fixed for a whole run; the slow runs have fewer back-end stalls. Cause not known.
+
+C2. Checkpoint init
+   Reference: expected MEMORY; but the program touches a new 64 MB table for the first time
+      KERNEL 60 / 63 / 61 %: plausible (the operating system provides each page on first use). The expectation was wrong.

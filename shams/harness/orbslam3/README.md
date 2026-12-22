@@ -10,6 +10,7 @@ with checkpoints.
 | File | What it does |
 |---|---|
 | `patch_orbslam3.py` | adds the checkpoints to ORB-SLAM3 (below); running it twice changes nothing |
+| `update_harness.sh` | after a change in `../pmu_harness`: puts the new `pmu.c` and `pmu.h` into the existing build and rebuilds only what uses them |
 | `setup_orbslam3.sh` | installs the libraries, builds Pangolin v0.8 and the patched ORB-SLAM3 in `~/orbslam3` |
 | `get_euroc.py` | downloads only the EuRoC sequence needed (MH_01_easy) from the ETH archive |
 | `run_orbslam3.sh` | runs ORB-SLAM3 in the two modes, several times each, and records the conditions |
@@ -49,11 +50,13 @@ the patch, `setup_orbslam3.sh` builds Pangolin with `-include cstdint` (Pangolin
 (ORB-SLAM3 uses only the Sophus headers; the tests fail with `-Werror` on recent compilers).
 The script was tested on Ubuntu 24.04 (GCC 13, OpenCV 4.6, Eigen 3.4).
 
-## Steps (Raspberry Pi 5 or Jetson Orin Nano, from `shams/harness`)
+## Steps (Raspberry Pi 5 or Jetson Nano, from `shams/harness`)
 
 ```bash
-# 1. build ORB-SLAM3 with the checkpoints (about 1 h on the Pi 5, less on the Jetson)
-bash orbslam3/setup_orbslam3.sh 2            # 2 parallel jobs (Jetson: 4)
+# 1. build ORB-SLAM3 with the checkpoints (about 1 h on the Pi 5)
+bash orbslam3/setup_orbslam3.sh 2            # 2 parallel jobs
+# already built, and only the harness has changed:
+bash orbslam3/update_harness.sh 2
 
 # 2. dataset: EuRoC MH_01_easy, ASL format (about 1.3 GB)
 python3 orbslam3/get_euroc.py MH_01_easy ~/datasets
@@ -63,21 +66,36 @@ sudo sysctl kernel.perf_event_paranoid=2
 echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
 # Jetson only:  sudo nvpmodel -m 0 && sudo jetson_clocks
 
-# 4. run: 3 times whole-program (per thread), 3 times with checkpoints (per function)
-OUT=experiments/04-raspberry-pi-5-orbslam3 \
-  bash orbslam3/run_orbslam3.sh raspberry-pi-5 ~/datasets/MH_01_easy 3
+# 4. the acceptance test must have passed on this board (reproducibility/run_linux.sh)
 
-# 5. tables, figures, accuracy
-python3 orbslam3/analyse_orbslam3.py experiments/04-raspberry-pi-5-orbslam3 ~/datasets/MH_01_easy
+# 5. run: 5 times whole-program (per thread), 5 times with checkpoints (per function), then once with
+#    checkpoints for each further group of counters  -> experiments/raspberry-pi-5/orbslam3/
+bash orbslam3/run_orbslam3.sh raspberry-pi-5 ~/datasets/MH_01_easy 5
+
+# 6. tables, figures, accuracy
+python3 orbslam3/analyse_orbslam3.py experiments/raspberry-pi-5/orbslam3 ~/datasets/MH_01_easy
 ```
 
-`run_orbslam3.sh` writes `system.txt`, `1-whole-program/` and `2-checkpoints/`, each with
+`run_orbslam3.sh` refuses to overwrite an existing result, and to run if ORB-SLAM3 was built with another version of
+the harness. It writes `system.txt`, `1-whole-program/` and `2-checkpoints/`, each with
 `output.txt`, `run<i>.csv` and the trajectories of each run (`CameraTrajectory_run<i>.txt`,
 `KeyFrameTrajectory_run<i>.txt`). `analyse_orbslam3.py` adds `results.md`, `summary.csv`,
 `fig_threads.png` and `fig_sections.png`. After both boards:
-`python3 orbslam3/analyse_orbslam3.py --compare experiments/04-raspberry-pi-5-orbslam3
-experiments/05-jetson-orin-nano-orbslam3` writes `experiments/comparison.md` and
+`python3 orbslam3/analyse_orbslam3.py --compare experiments/raspberry-pi-5/orbslam3
+experiments/jetson-nano/orbslam3` writes `experiments/comparison.md` and
 `experiments/fig_compare.png`.
+
+### Test: does memory layout change the speed?
+
+In the first try `orb-extract` ran at one of two speeds, fixed for a whole run (`../pmu_harness/CHANGES.md`, "Still open").
+To test whether the random placement of code and data explains it, repeat without address randomisation:
+
+```bash
+LAYOUT=fixed DETAIL=no OUT=experiments/raspberry-pi-5/orbslam3-fixed-layout \
+  bash orbslam3/run_orbslam3.sh raspberry-pi-5 ~/datasets/MH_01_easy 5
+```
+
+If all five runs then have the same speed, the hypothesis holds; if both speeds still appear, it is wrong.
 
 ## Dataset
 
@@ -109,6 +127,14 @@ experiment's `system.txt`. A copy of MH_01_easy is correct when its fingerprint 
 `machine_hall.zip`, whose MD5 is `363f5c2502b469cdd97ef85997714806` as published by ETH).
 `EUROC_ZIP` also accepts a URL (for example a private cloud link).
 
+## What we know so far
+
+The [first try](../../archived/harness-first-try/) on the Raspberry Pi 5 (5 runs per mode) gave usable times and accuracy: ORB extraction takes 54% of the
+Tracking thread's measured time, local bundle adjustment 78% of LocalMapping's, and the checkpoints change neither the
+trajectory error nor the time per frame (-0.3%). Its split into COMPUTE and MEMORY was not reliable. All its results, logs and
+trajectories are in the archive. The new runs are pending; afterwards both can be put side by side with
+`../reproducibility/compare_tries.py`.
+
 ## Analysis method
 
 - **Per thread** (`1-whole-program`): `pmurun` explains every thread over its lifetime;
@@ -116,6 +142,8 @@ experiment's `system.txt`. A copy of MH_01_easy is correct when its fingerprint 
 - **Per section** (`2-checkpoints`): each row is the average per call of a section;
   `total = time per call x calls`. The bottleneck of a thread is the section (not
   `frame-total` or `track`, which contain others) with the largest total time.
+- **Counters:** the split of the time comes from pass 1. Instruction mix, mispredicts, page walks and instruction-cache
+  misses come from one extra run per group (`pass<p>.csv`), so they describe another run of the same work.
 - **Runs:** each table cell is the median of the runs; `summary.csv` gives the minimum and
   maximum.
 - **Checkpoint cost:** the mean tracking time per frame with checkpoints on and off.

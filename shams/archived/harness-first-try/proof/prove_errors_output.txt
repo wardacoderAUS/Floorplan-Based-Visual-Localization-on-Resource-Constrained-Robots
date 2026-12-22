@@ -1,0 +1,22 @@
+1. A SHORT WINDOW
+   A counter has seen 1,000,000 misses while it held the hardware 60% of the time. In the next 5 ms it
+   holds the hardware all the time and sees 50 misses. Right answer: 50.
+   perf_value() before: 1666666   after: 1615465   (the total went DOWN)
+   sub() gives 1.845e+19 misses
+
+2. MISS PRICES: fit_costs() ON A CLEAN SWEEP, AND WITH WRAPPED WINDOWS IN ITS SMALLEST BUFFERS
+   (small buffers cause almost no misses, so their windows are the ones that can go below zero)
+                                                              (L1, L2, L3) in cycles       seen on the board
+   clean                                                      (  6.9,  22.5, 218.8)   0 of 19 runs
+   one wrapped L2 window                                      ( 17.0,   0.0, 232.3)   (15.6, 0, 245.1)
+   one wrapped L3 window                                      (  0.0, 225.3,   0.0)   (0, 180.3, 0)
+   L2 and L3 wrapped in the same window                       (158.4,   0.0,   0.0)   (98 to 175, 0, 0): 12 of 19 runs
+   L1 wrapped too, in another window                          (  0.0,   0.0,   0.0)   (0, 0, 0): 5 of 19 runs
+
+3. ATTRIBUTION: split_time() ON COUNTS RECORDED ON THE BOARD (run 2 of each test)
+   checkpoint compute, L1 count wrapped (as recorded)   COMPUTE 25.3%  MEMORY 66.9%  STALLED  7.8%  -> MEMORY / L1 misses
+   checkpoint compute, with the 40 misses it can cause  COMPUTE 25.3%  MEMORY  0.0%  STALLED 74.7%  -> STALLED
+   rand-mem, prices of run 2 (111.5, 0, 0)              COMPUTE  7.5%  MEMORY 92.1%  STALLED  0.4%  -> MEMORY / L1 misses
+   rand-mem, same counts, prices of run 1 (0, 0, 0)     COMPUTE  7.5%  MEMORY  0.0%  STALLED 92.5%  -> STALLED
+   The first two lines: the same work is MEMORY or STALLED depending on one wrapped number, and never COMPUTE.
+   The last two lines: the same counts are MEMORY or STALLED depending on the prices of that start-up.

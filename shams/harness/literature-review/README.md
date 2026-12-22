@@ -26,6 +26,6 @@ The review that motivated the harness.
 
 The review found that **no existing tool meets all five requirements**, and none verifies its
 own accuracy. The harness in `../pmu_harness` answers this gap and goes further: it explains
-*why* each part of a program takes its time (compute, memory by level, other stalls, the
-operating system, waiting), the same way on every board, and states how much of the time it
-can explain. The report in `../report` describes how.
+*why* each part of a program takes its time (computation, memory, front end, the operating
+system, waiting), the same way on every board, and states what is measured, what is estimated
+and what cannot be known. The report in `../report` describes how.

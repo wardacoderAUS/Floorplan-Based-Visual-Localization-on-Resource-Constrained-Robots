@@ -3,12 +3,12 @@
  * Each thread has one known personality, so the correct label is known in advance:
  *
  *   thread      what it does                                        expected label
- *   compute     floating-point arithmetic in registers               COMPUTE
- *   rand-mem    reads a large buffer at random positions             MEMORY (last level)
- *   seq-mem     reads the same buffer in order                       MEMORY (low exposed, high hidden)
- *   sleeper     sleeps 2 ms, then does a little work, 50 times       BLOCKED
- *   shared1..3  the compute work, all three forced onto ONE core     PREEMPTED (about 2/3 each)
- *   main        starts the threads and waits for them                BLOCKED
+ *   compute     floating-point arithmetic in registers               COMPUTE / waiting on results
+ *   rand-mem    reads a large buffer at random positions             MEMORY / off-chip
+ *   seq-mem     reads the same buffer in order                       COMPUTE / issue, with some MEMORY
+ *   sleeper     sleeps 2 ms, then does a little work, 50 times       WAITING / blocked
+ *   shared1..3  the compute work, all three forced onto ONE core     WAITING / preempted (about 2/3 each)
+ *   main        starts the threads and waits for them                WAITING / blocked
  *
  * Linux: ./pmurun ./workload     ESP32-P4: see mcu_main.c     GAP9: runs the parts in turn */
 #if defined(__linux__)
