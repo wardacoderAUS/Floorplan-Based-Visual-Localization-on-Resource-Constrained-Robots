@@ -10,9 +10,10 @@ Line numbers: *before* = `archived/harness-first-try/harness/pmu_harness/pmu.c`,
 
 **State.** The current method was checked on recorded and made-up counts (`tests/`), and the Linux counter code on emulated Cortex-A57
 and Cortex-A76 boards (kernels 6.12 and 4.9; the emulator provides cycles and instructions only). On the Raspberry Pi 5 the
-acceptance test failed three times by one line, and each time the counts were right: a test program was wrong
+acceptance test ran five times: four failed by one line, one passed. The counts were right each time. A test program was wrong
 ([first run](#the-first-acceptance-run)), a label was decided by a tie ([second](#the-second-acceptance-run)), a check blamed the harness for the
-operating system ([third](#the-third-acceptance-run)). The raw output is in [`../experiments/raspberry-pi-5/acceptance/`](../experiments/raspberry-pi-5/acceptance/). **The harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
+operating system ([third](#the-third-acceptance-run)), and the method took a symptom for a cause ([fourth and
+fifth](#the-fourth-and-fifth-acceptance-runs)). The raw output is in [`../experiments/raspberry-pi-5/acceptance/`](../experiments/raspberry-pi-5/acceptance/). **The harness counts as confirmed on that board only when the repeated test passes** ([`../acceptance/`](../acceptance/)).
 
 ## Overview
 
@@ -20,17 +21,18 @@ operating system ([third](#the-third-acceptance-run)). The raw output is in [`..
 |---|---|---|---|---|---|
 | 1 | scale the total since the start, subtract unsigned | judge each window by itself, signed | `perf_value` 299, `sub` 400 | `sub` 470 | `tests/` windows; acceptance: no wrapped count |
 | 2 | open 8 counters on 6 places and let them take turns | open groups that fit, one per run | `counters_open` 343 | `group_open` 416, `plan_passes` 711 | acceptance: no counter took turns |
-| 3 | fit all miss prices at once; set negative ones to 0 | find one level at a time, twice; refuse prices that make no sense | `fit_costs` 489 | `solve_levels` 755, `find_prices` 825 | `tests/` prices; acceptance: prices stable |
-| 4 | MEMORY = min(misses x price, all back-end stalls) | MEMORY = a range below the back-end stalls | `explain` 664 | `explain` 1095 | `tests/`; acceptance: `rand-mem`, `lookup` |
-| 5 | show waiting for arithmetic as STALLED | call the back-end stalls that are not memory *waiting on results* | `explain` 664 | `explain` 1095 | acceptance: `compute` (thread and checkpoint) |
+| 3 | fit all miss prices at once; set negative ones to 0 | find one level at a time, twice; refuse prices that make no sense | `fit_costs` 489 | `solve_levels` 756, `find_prices` 826 | `tests/` prices; acceptance: prices stable |
+| 4 | MEMORY = min(misses x price, all back-end stalls) | MEMORY = a range below the back-end stalls | `explain` 664 | `explain` 1129 | `tests/`; acceptance: `rand-mem`, `lookup` |
+| 5 | show waiting for arithmetic as STALLED | call the back-end stalls that are not memory *waiting on results* | `explain` 664 | `explain` 1129 | acceptance: `compute` (thread and checkpoint) |
 | 6 | open an event if the kernel lists it | test every event on loops with known answers | `arm_has` 306 | `test_one` 660 | acceptance: fp operations |
-| 7 | charge every miss at every level | charge only the program's own, nested misses | `explain` 664 | `explain` 1124 | `tests/` `seq-mem` |
+| 7 | charge every miss at every level | charge only the program's own, nested misses | `explain` 664 | `explain` 1164 | `tests/` `seq-mem` |
 | 8 | write calibration loops in C | write them in assembly on 64-bit Arm | `busy_loop` 448 | `busy_loop` 503 | acceptance: peak speed the same |
 | 9 | count instruction and data misses of the ESP32-P4 together | keep them apart | `counters_read` (ESP) | `group_read` (ESP) 182 | stand-in headers only |
 | 10 | print 0 for what was not measured | print `n/m` | `print_tables` | `NM` | `tests/`: calibration failed |
-| 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 804 | - |
+| 11 | keep only the prices | also save the raw sweep behind them (`PMU_SWEEP`) | - | `save_sweep` 805 | - |
 | 12 | trust the output | run an acceptance test before any experiment | - | [`../acceptance/`](../acceptance/) | - |
-| 13 | name one cause, however close the second one is | name both when they are within 6 points | - | `label_of` 1215 | `tests/` causes of the same size |
+| 13 | name one cause, however close the second one is | name both when they are within 6 points | - | `label_of` 1275 | `tests/` causes of the same size |
+| 14 | not count front-end stalls | call them a cause only as far as counted events support it; the rest may hide a wait for memory | - | `explain` 1129, `causes_load` 1341 | acceptance: loops at other positions, `fetch_case.c`, random branches |
 
 ## 1. Counting a section
 
@@ -91,7 +93,7 @@ if (have[STL] && c[STL] < e.mem) e.mem = c[STL];            /* explain, before *
 results:
 
 ```c
-e.lo = least(lo, B); e.hi = least(hi, B); e.mem = (e.lo + e.hi) / 2;  ...  e.res = B - e.mem;
+e.lo = least(lo, B); e.hi = least(hi, B); e.mem = (e.lo + e.hi) / 2;  ...  e.res = B - e.mem;      /* today with B + Q instead of B: see the fifth run */
 ```
 
 The range is always printed, and the label says `(uncertain)` if the largest category would change between its two ends. A core that counts
@@ -125,10 +127,10 @@ missed level 1); the extra lines only raise the upper end of the MEMORY range.
 |---|---|---|
 | COMPUTE | COMPUTE: issue / waiting on results | arithmetic waits are named on every core |
 | MEMORY: L1 / L2 / L3 misses | MEMORY: on-chip / off-chip, with a range | the Jetson Nano has no L3, GAP9 no data cache |
-| (inside STALLED) | FRONT-END: instruction fetch / mispredicts | a cause of its own |
+| (inside STALLED) | FRONT-END: instruction fetch / mispredicts | a cause of its own, if events support it |
 | KERNEL | SYSTEM: page faults / other | microcontrollers have an RTOS, not a kernel |
 | WAITING: preempted / blocked | WAITING: preempted / blocked / device | waits for a GPU, accelerator or DMA, marked by the program |
-| STALLED | UNEXPLAINED | says what it is |
+| STALLED | UNEXPLAINED: front-end stalls without a counted cause / other | says what it is |
 
 **Expectations corrected:** `init` is SYSTEM / page faults, not MEMORY; `seq-mem` is COMPUTE / issue with some MEMORY.
 
@@ -299,11 +301,81 @@ WAITING / preempted + blocked` for shares below 1%. They now say `(detail pass)`
 
 **Also new:** the acceptance test saves the state of the machine and the checksums of the code with its output. The first three runs did not.
 
+## The fourth and fifth acceptance runs
+
+Raspberry Pi 5, commit `edc8a1f`: the first run passed 42 of 42 lines. The repeat inside `run_linux.sh` passed 41 and failed 1, so no experiment was run.
+**One pass and one failure with the same code: the harness is not confirmed.**
+
+| | |
+|---|---|
+| **Expected** | checkpoint `lookup`: every category within 3 points over 5 runs |
+| **Measured** | MEMORY differed by 10.8 points: 67.6% in one run, 77.2 to 78.4% in the others. FRONT-END 23.8% against 13.6 to 14.5%. The time was the same |
+| **What was wrong?** | **the method.** It took front-end stalls for a cause |
+
+**How it was noticed.** The failed run led back to the older ones. MEMORY of `lookup` had already dropped from 91 to 92% (first run) to 78% (second to fourth
+run), at the same time per call. The test compares runs of one version with each other, so no line had noticed the change between versions.
+
+**Evidence** (60 further runs, raw data and machine code in [`../experiments/raspberry-pi-5/loop-position/`](../experiments/raspberry-pi-5/loop-position/))
+- The same source, built so that every loop starts a 64-byte line: front-end stalls 0.0 to 0.1% instead of 13.5 to 14.1%, in the same time (measured).
+- In the normal build the last instruction of the loop lies in the next 32-byte block, in the aligned build it does not (machine code).
+- Without address randomisation nothing changes (measured).
+- The misses of `lookup`, each at its **lowest** price, need 90 to 96% of the cycles in all 85 saved runs, whatever the position. In the normal build only 79 to 80%
+  of the cycles are back-end stalls. So a part of the memory wait is counted at the front end (inferred).
+
+**Why.** The front-end counter counts cycles in which no instruction had arrived. While the core waits for memory anyway, such a gap costs nothing. It is a
+symptom, and it needs evidence before it is called a cause.
+
+**What changed**
+
+| | We used to | Now we |
+|---|---|---|
+| FRONT-END | all front-end stalls | at most what the counted mispredicts, instruction-cache misses and instruction page walks can cost. These events do not fit into pass 1. The detail passes run first and count them; pass 1 reads them as events per instruction, for the same thread and section (`PMU_CAUSES`). Without them FRONT-END is `n/m` |
+| MEMORY | a range below the back-end stalls | a range below the back-end stalls **plus** the front-end stalls without a counted cause |
+| The rest | - | UNEXPLAINED / front-end stalls: shown on its own, not hidden. The label says `(depends on front-end stalls)` if these could change it |
+| Price of an instruction miss | that of a data miss | measured: jumps through 256 KB of code against 16 KB |
+| Raw counter | in the CSV | still in the CSV (`stall-frontend`), and two new columns: `backend_stall_pct`, `fe_no_cause_pct` |
+
+```c
+double top = B + Q;                                  /* Q: front-end stalls without a counted cause */
+e.lo = least(lo, top); e.hi = least(hi, top); e.mem = (e.lo + e.hi) / 2;
+```
+
+**MEMORY no longer depends on where a wait is counted:** a cycle that moves from the back-end counter to the front-end counter leaves `B + Q` unchanged. This does
+not hold for *waiting on results*, for which there is no count that could prove it; such cycles become UNEXPLAINED, and the output says so.
+
+**Effect on the saved runs** (same counts, current method; [`compare_methods.py`](../experiments/raspberry-pi-5/loop-position/compare_methods.py))
+
+| | Before | Now |
+|---|---:|---:|
+| MEMORY of `lookup`, all 85 runs | 67.6 to 91.9% | 89.9 to 92.2% |
+| the failed run | 67.6% | 91.0% |
+| every other row of both runs | | no label changed, MEMORY by at most 0.5 points |
+
+The method was corrected after these runs had been seen. They show that it explains them; only new measurements can show that it is right.
+
+**New lines in the test**, so that such a change is noticed and the correction cannot go too far
+- `workload.c` and `checkpoints_example.c` are also built with aligned loops. If the time is the same, the label must be the same and the shares must agree within
+  3 points. If the *time* changes (by more than 2%), the position is a real cause for that program, its shares may differ, and the line is skipped with a note.
+- [`fetch_case.c`](fetch_case.c) calls 4096 functions spread over 256 KB of code: it must be FRONT-END / instruction fetch. Random branches must keep at least 20%
+  FRONT-END, now proved by their mispredicts.
+- `test_acceptance.py` puts the old division of `lookup` and a correction that removes FRONT-END into the saved runs: the right lines fail.
+
+**Rejected:** a higher limit, because 10 points can change the label of another program; and aligned loops everywhere, because the harness must explain programs as
+they are built.
+
+**What the combination assumes.** The events come from another run of the same program, scaled by instructions. For a program that does different work in each run
+they are an estimate.
+
 ## Still open
 
 - **`orb-extract` has two speeds**, 14.5 or 12.4 ms, fixed for a whole run, with the same instructions and fewer back-end stalls in the slow runs.
-  Hypothesis: placement of code and data in memory. Test: FRONT-END in pass 1, instruction-cache and page-walk counts in the detail passes, and
-  runs with `LAYOUT=fixed` ([`../orbslam3/README.md`](../orbslam3/README.md)).
+  The effect seen in `lookup` cannot be the reason as it stands: it did not change the time, and the position of a loop inside a 32-byte block is the
+  same in every run of one program, because randomisation moves whole pages. What can differ between runs is *which* pages are used: they decide where
+  code and data lie in the caches and in the tables of the branch predictor (hypothesis). Test and what is recorded for it:
+  [`../orbslam3/README.md`](../orbslam3/README.md#test-does-memory-layout-change-the-speed).
+- **One run of `lookup` with 24% front-end stalls** instead of 14%, 1 of 60 runs of that build. It no longer changes the explanation, but its reason is unknown.
+- **Work thrown away after a mispredict** is counted as issue. In random branches FRONT-END therefore shows only the stalls, and COMPUTE / issue
+  contains instructions that were issued in vain (inferred from what the counters count).
 - **Prefetching** (7) is a hypothesis; the acceptance test prints the counts to compare.
 - **Address translation:** at 16-64 MB most random reads also need a page-table walk, so the main-memory price includes it. A detail pass counts
   the walks and gives the most they can cost.

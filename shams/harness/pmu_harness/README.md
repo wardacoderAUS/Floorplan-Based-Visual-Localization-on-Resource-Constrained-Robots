@@ -83,6 +83,8 @@ void Tracking::Track() { PMU_SCOPE("track"); ... }     /* C++: the whole functio
 - `PMU_CSV=file.csv` also saves one CSV line per thread and section (empty cell = not measured).
 - `PMU_SWEEP=file.csv` saves the raw calibration behind the prices (cycles and misses per read for every buffer size).
 - `PMU_PASS=2` (3, ...) counts the next group of counters instead of the first (see "Passes").
+- `PMU_CAUSES=pass2.csv:pass4.csv` gives pass 1 the front-end events that the detail passes of the same program counted (see "FRONT-END").
+- `PMU_MAPS=file` saves where the program, its libraries, heap and stacks lay in memory (checkpoints only).
 - A section whose name starts with `device:` marks a wait for a GPU, accelerator or DMA transfer. Its time is
   reported as WAITING / device, also if the program polls instead of sleeping.
 - `PMU_OFF=1` switches every checkpoint off at run time, so one build serves both the
@@ -132,6 +134,7 @@ Now the counters of a thread are opened as **one group that fits**: they always 
 |---|---|
 | length of a cycle, peak instructions per cycle | loop of independent additions |
 | waiting for an fp result | chain of dependent multiply-adds |
+| an instruction-cache miss | jumps through 256 KB of code, minus jumps through 16 KB |
 | mispredicted branch | the same loop with random and with easy branches |
 | page fault | first use of 64 MB of new memory (Linux) |
 | page-table walk | the same lines side by side, and one per page |
@@ -166,10 +169,10 @@ Every moment of a thread's time gets exactly one category, found by asking in th
 | is the thread off the core? | **WAITING** | preempted (ready, another thread had the core) / blocked (sleep, I/O, locks) / device |
 | is the operating system working for it? | **SYSTEM** | page faults / other (system calls, interrupts) |
 | are instructions being issued? | **COMPUTE** | issue |
-| has the next instruction not arrived? | **FRONT-END** | instruction fetch / mispredicts |
+| has the next instruction not arrived, and was the reason counted? | **FRONT-END** | instruction fetch / mispredicts |
 | is it waiting for data? | **MEMORY** | on-chip (caches) / off-chip (main memory) |
 | is it waiting for an earlier result or a busy unit? | **COMPUTE** | waiting on results |
-| can the board not tell? | **UNEXPLAINED** | |
+| none of these, or can the board not tell? | **UNEXPLAINED** | front-end stalls without a counted cause / other |
 
 The four pipeline questions are the ones of the top-down method used by Intel and Arm (retiring, front end, bad
 speculation, back end); MEMORY and "waiting on results" divide its back-end part, and SYSTEM and WAITING add the time
@@ -177,13 +180,30 @@ outside the program's own code. The rows of a table add up to 100%.
 
 With `C` cycles, `F` front-end stalls and `B` back-end stalls (cores that count them):
 
-$$C_{issue} = C - F - B \qquad C_{memory} + C_{results} = B$$
+$$C_{issue} = C - F - B \qquad C_{memory} + C_{results} + Q = B + Q_0$$
+
+**FRONT-END.** `F` counts cycles in which no instruction had arrived. That is a symptom: while the core waits for memory anyway, a gap in the supply of
+instructions costs nothing. How many such gaps are counted depends on where the compiler put the loop
+([`../experiments/raspberry-pi-5/loop-position/`](../experiments/raspberry-pi-5/loop-position/)). FRONT-END is therefore only what counted events can cost, with `r` events
+per instruction, `I` instructions and `p` the price of one event:
+
+$$C_{frontend} = \min\big(F,\ I\,(r_{mispredict}\, p_{mispredict} + r_{imiss}\, p_{imiss} + r_{iwalk}\, p_{walk})\big) \qquad Q_0 = F - C_{frontend}$$
+
+The events do not fit into pass 1. Run the detail passes first and give their CSVs to pass 1; the events are then matched by thread and section:
+
+```bash
+for p in 2 3 4; do PMU_PASS=$p PMU_CSV=pass$p.csv ./pmurun ./program; done
+PMU_CAUSES=pass2.csv:pass3.csv:pass4.csv PMU_CSV=run1.csv ./pmurun ./program
+```
+
+Without `PMU_CAUSES`, FRONT-END is `n/m`. `Q_0` may hide a wait for memory, so it is added to the ceiling of MEMORY; what MEMORY does not take, `Q`, is UNEXPLAINED / front-end
+stalls. If it could change the label, the label says `(depends on front-end stalls)`. The scripts in `../reproducibility/` and `../orbslam3/` do all of this.
 
 **MEMORY.** Misses are named by where the data came from: `n_1 = M_1 - M_2`, `n_2 = M_2 - M_3`, `n_3 = M_3`, with
 `M_{k+1}` limited to `M_k` (what missed level 2 is part of what missed level 1). Lines beyond that, `X`, were fetched
 ahead by the prefetcher. With the prices alone `a_k` and overlapped `o_k`:
 
-$$C_{lo} = \min\Big(\sum_k n_k o_k,\ B\Big) \qquad C_{hi} = \min\Big(\sum_k n_k a_k + X o_3,\ B\Big) \qquad C_{memory} = \frac{C_{lo} + C_{hi}}{2}$$
+$$C_{lo} = \min\Big(\sum_k n_k o_k,\ B + Q_0\Big) \qquad C_{hi} = \min\Big(\sum_k n_k a_k + X o_3,\ B + Q_0\Big) \qquad C_{memory} = \frac{C_{lo} + C_{hi}}{2}$$
 
 The range is always printed. A narrow range means the answer is sure; if a category that the label does not name would be
 the largest at one of its ends, the label says `(uncertain)`. Cores that count memory stalls separately (`STALL_BACKEND_MEM`) need no range.
@@ -246,7 +266,7 @@ very behaviour being measured, and most boards give no control over the shared h
 | Counters at once | cycles + 6 | cycles + 6 | all | cycles + 1 (one run per event) |
 | COMPUTE | issue measured, results estimate | estimate | estimate | issue estimate, load waits measured |
 | MEMORY | estimate with a range | estimate with a range | estimate | n/m (no data cache) |
-| FRONT-END | measured | mispredicts, estimate | instruction misses, estimate | fetch waits measured |
+| FRONT-END | stalls measured, causes estimated | mispredicts, estimate | instruction misses, estimate | fetch waits measured |
 | SYSTEM | measured | measured | n/m | n/m |
 | WAITING | preempted / blocked, measured | preempted / blocked, measured | measured per task | measured (core asleep) |
 
@@ -305,7 +325,9 @@ waiting on results, `lookup` = MEMORY / off-chip, called 30 times).
 **`border_case.c`: two causes of the same size.** One thread, `compute-4`, with 4 chains instead of 2. On the Raspberry Pi 5 *issue* and *waiting on
 results* are equal, so it has no expected label; its counts and cycles are checked.
 
-`../acceptance/` runs all four on the board and checks the answers; `tests/` checks the method without a board.
+**`fetch_case.c`: a real front-end cause.** One thread, `fetch`, calls 4096 small functions spread over 256 KB of code. Expected: FRONT-END / instruction fetch.
+
+`../acceptance/` runs all five on the board and checks the answers; `tests/` checks the method without a board.
 
 ---
 
@@ -318,6 +340,7 @@ results* are equal, so it has no expected label; its counts and cycles are check
 | `pmurun.c` | the `pmurun` launcher (Linux): board only, or a program |
 | `workload.c` | validation program with no harness calls |
 | `border_case.c` | two causes of the same size: counts and cycles are checked, no expected label |
+| `fetch_case.c` | instruction-cache misses: FRONT-END / instruction fetch |
 | `mcu_main.c` | microcontroller entry: `pmu_profile("workload", ...)` |
 | `demo.c` | checkpoint validation with known answers |
 | `checkpoints_example.c` | how to add checkpoints to a program |
@@ -341,7 +364,7 @@ gcc -O2 pmu.c pmurun.c -o pmurun -pthread -lm      # the launcher
 gcc -O2 workload.c -o workload -pthread            # the validation program (or any program)
 ./pmurun ./workload                                # profile it
 ./pmurun python3 my_script.py                      # ... or anything else
-PMU_PASS=2 ./pmurun ./workload                     # details: the next group of counters
+PMU_PASS=2 ./pmurun ./workload                     # details: the next group of counters (front-end events: see "FRONT-END")
 ```
 
 For the most accurate times, fix the clock speed while measuring:
@@ -365,4 +388,4 @@ cd gap && cmake -B build && cmake --build build --target run
 
 **Status.** The Linux version was run on emulated Cortex-A57 and Cortex-A76 boards (kernels 6.12 and 4.9) and on x86-64.
 The ESP32-P4 and GAP9 sections were compiled against stand-in headers only. On the Raspberry Pi 5 the
-acceptance test passed 38 of 39 lines at best so far; it has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).
+acceptance test passed once and failed when repeated with the same code; it has to be repeated ([`../acceptance/`](../acceptance/README.md#status)).

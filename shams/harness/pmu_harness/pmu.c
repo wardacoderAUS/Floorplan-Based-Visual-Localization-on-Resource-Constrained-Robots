@@ -735,6 +735,7 @@ static double ns_per_cycle;      /* length of one cycle                         
 static double peak_ipc;          /* most instructions per cycle (integer code)                 */
 static double fp_wait;           /* extra cycles an op waits for the previous fp result        */
 static double miss_price;        /* cycles lost per mispredicted branch                        */
+static double imiss_price;       /* extra cycles per instruction-cache miss, code in the 2nd level */
 static double walk_price;        /* extra cycles per page-table walk, one at a time            */
 static double fault_ns;          /* ns the OS needs for one first-touch page fault             */
 /* Extra cycles, beyond a first-level hit, of data that came from the 2nd level / 3rd level /
@@ -750,8 +751,8 @@ static int big_reg = -1; static size_t big_size;
 
 /* Solve one level at a time. For each level, use the measured size at which that level is the
  * one being exercised (its misses near 1 per access, the next level's near 0), and charge it
- * what is left of the cycles after the other levels. A joint least-squares fit is not used:
- * for random reads the levels miss together, so a fit cannot tell them apart.               */
+ * what is left of the cycles after the other levels. A joint least-squares fit, as in the first
+ * try, gives usable prices from clean counts but accepts any input without a warning.        */
 static int solve_levels(const double *y, double m[][NLV], double *out, char *why, size_t nwhy) {
     double hit = 0, p[NLV] = {0}; int at[NLV];
     for (int s = 0; s < np; s++) if (m[s][0] < 0.05 && (hit == 0 || y[s] < hit)) hit = y[s];
@@ -857,6 +858,20 @@ static void other_prices(void) {
             miss_price = (d.c[CYC] - e.c[CYC]) / (d.c[BMP] - e.c[BMP]);
         if (miss_price < 0) miss_price = 0;
     }
+    if (works[I1]) {                                          /* jumps through 256 KB of code against 16 KB */
+        void *near_, *far_; double c0 = 0, m0 = 0;
+        key[0] = I1; open_set(key, 1);
+        if ((near_ = code_make(256, 64)) != NULL) {
+            if (probe(L_CODE, NULL, 0, 256 * 200, &d)) { c0 = d.c[CYC] / (256 * 200); m0 = d.c[I1] / (256 * 200); }
+            code_free(near_, 256, 64);
+        }
+        if (c0 > 0 && (far_ = code_make(4096, 64)) != NULL) {
+            if (probe(L_CODE, NULL, 0, 4096 * 16, &e) && e.c[I1] / (4096 * 16) - m0 > 0.3)
+                imiss_price = pos((e.c[CYC] / (4096 * 16) - c0) / (e.c[I1] / (4096 * 16) - m0));
+            code_free(far_, 4096, 64);
+        }
+        if (imiss_price <= 0 && price_ok) imiss_price = alone[0];     /* cannot be measured here: as for data */
+    }
 #if defined(__linux__)
     size_t page = page_bytes(), len = 64u << 20;
     double t0, t1; struct rusage u0, u1;
@@ -920,6 +935,9 @@ void pmu_thread_done(void) {
     me->schedfd = 0; me->active = 0; me = NULL;
 }
 
+#if defined(__linux__)
+static void causes_load(const char *paths);                       /* PMU_CAUSES, see part 5 */
+#endif
 static void print_board(void) {
     const char *unit = works[CYC] ? "cycles" : "ns";
     int any = 0; for (int k = 1; k < NC; k++) any |= works[k];
@@ -938,6 +956,7 @@ static void print_board(void) {
         printf("prices:   clock %.3f GHz | peak %.2f instructions/cycle | fp result +%.1f %s", ns_per_cycle > 0 ? 1 / ns_per_cycle : 0,
                peak_ipc, fp_wait, unit);
         if (works[BMP]) printf(" | mispredict +%.1f", miss_price);
+        if (imiss_price > 0) printf(" | instruction miss +%.1f", imiss_price);
         if (walk_price > 0) printf(" | page walk +%.1f", walk_price);
         if (fault_ns > 0) printf(" | page fault %.2f us", fault_ns / 1000);
         printf("\nlevels:  ");
@@ -997,6 +1016,7 @@ int pmu_init(void) {
 #if defined(__linux__)
     { const char *p = getenv("PMU_PASS"); if (p && atoi(p) >= 1) pass = atoi(p) <= npass ? atoi(p) : npass; }
     can_system = works[CYC];
+    { const char *p = getenv("PMU_CAUSES"); if (p && *p && pass == 1) causes_load(p); }
 #endif
     if (works[CYC]) open_set(pass_key[pass - 1], pass_n[pass - 1]);
     print_board();
@@ -1073,40 +1093,60 @@ void pmu_checkpoint(const char *name) {
  *   off the core?                          WAITING      preempted / blocked / device
  *   the OS working for this thread?        SYSTEM       page faults / other
  *   instructions being issued?             COMPUTE      issue
- *   the next instruction has not arrived?  FRONT-END    instruction fetch / mispredicts
+ *   the next instruction has not arrived,
+ *   and the reason was counted?            FRONT-END    instruction fetch / mispredicts
  *   waiting for data?                      MEMORY       on-chip (caches) / off-chip (main memory)
  *   waiting for a result or a busy unit?   COMPUTE      waiting on results
- *   the board cannot tell?                 UNEXPLAINED
+ *   none of these, or it cannot be told?   UNEXPLAINED  front-end stalls without a counted cause / other
  * The categories are the same on every board; how well each is known differs, so every value is
  * measured, an estimate (~ in the tables), or n/m (not measured on this board or in this pass).
  *
  * MEMORY. Data that came from a level cost at most its price alone (one access at a time) and at
- * least its price overlapped (many at once). That gives a range, and the back-end stall cycles
- * are its ceiling. The middle of the range is reported, together with the range. Cores that
- * count memory stalls directly (SBM) need no range.
+ * least its price overlapped (many at once). That gives a range, and the stalled cycles are its
+ * ceiling. The middle of the range is reported, together with the range. Cores that count memory
+ * stalls directly (SBM) need no range.
  *   Only the program's own misses are charged: what missed level 2 is a part of what missed
  *   level 1, so the counts are made to nest. Lines beyond that were fetched ahead by the
- *   prefetcher; they can only raise the upper end of the range.                             */
+ *   prefetcher; they can only raise the upper end of the range.
+ *
+ * FRONT-END. SFE counts cycles in which no instruction had arrived. That is a symptom, not a cause:
+ * while the core waits for memory, a gap in the instruction supply costs nothing, yet it is counted
+ * here and not as a back-end stall. How many such gaps there are depends on where the compiler put
+ * the loop. So these cycles are divided by evidence:
+ *   - as many as the mispredicts, instruction-cache misses and instruction page walks can cost are
+ *     FRONT-END. These events do not fit into pass 1; they come from the detail passes of the same
+ *     program (PMU_CAUSES), as events per instruction. Without them FRONT-END is n/m;
+ *   - the others may hide a wait for memory, so they belong to the ceiling of the MEMORY range;
+ *   - what MEMORY does not take is UNEXPLAINED: front-end stalls without a counted cause.
+ * MEMORY is therefore the same whether a wait was counted at the back end or at the front end.  */
 typedef struct {
     int counted;                          /* 0 no cycles, 1 full split, 2 detail pass            */
     double issue, res, mem, lo, hi, near, far, fe, fetch, mis, un;     /* cycles, or NM           */
     double alone_cyc;                     /* every miss at its full price                        */
+    double be, fe0, nocause;              /* back-end stalls; front-end stalls without a counted cause: all / not taken by MEMORY */
 } expl_t;
-static expl_t explain(const double c[NC]) {
-    expl_t e = { 0, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM };
+/* cost: what the counted mispredicts [0] and instruction misses and walks [1] can cost at most (NM: not counted) */
+static expl_t explain(const double c[NC], const double cost[2]) {
+    expl_t e = { 0, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM, NM };
     double C = c[CYC];
     if (!on[CYC] || !(C > 0)) return e;
     /* front end: stalled cycles where counted; otherwise mispredicts and instruction misses x prices */
     double F = NM;
     if (on[SFE]) F = least(c[SFE], C);
-    else if (on[BMP] || on[I1]) {
-        F = on[BMP] ? c[BMP] * miss_price : 0;
+    else if (on[BMP] || on[I1] || !isnan(cost[0]) || !isnan(cost[1])) {
+        F = on[BMP] ? c[BMP] * miss_price : isnan(cost[0]) ? 0 : cost[0];
+        if (!on[I1] && !isnan(cost[1])) F += cost[1];
         if (on[I1] && price_ok) F += on[I2] && nlev > 1 ? pos(c[I1] - c[I2]) * alone[0] + c[I2] * alone[nlev - 1] : c[I1] * alone[0];
         F = least(F, C);
     }
-    if (on[BMP] && !isnan(F)) { e.mis = least(c[BMP] * miss_price, F); e.fetch = F - e.mis; }
+    if (!isnan(F) && (on[BMP] || !isnan(cost[0]))) { e.mis = least(on[BMP] ? c[BMP] * miss_price : cost[0], F); e.fetch = F - e.mis; }
     e.fe = F;
-    if (pass > 1 && !on[M1] && !on[SBE] && !on[SBM]) { e.counted = 2; return e; }
+    if (pass > 1 && !on[M1] && !on[SBE] && !on[SBM]) {               /* only the most that each cause can cost */
+        e.counted = 2; e.mis = e.fetch = NM;
+        if (on[BMP]) e.mis = least(c[BMP] * miss_price, F);
+        if (on[I1] || on[ITW]) e.fetch = least((on[I1] ? c[I1] * imiss_price : 0) + (on[ITW] ? c[ITW] * walk_price : 0), F);
+        return e;
+    }
     e.counted = 1;
     double f = isnan(F) ? 0 : F;
 
@@ -1126,12 +1166,22 @@ static expl_t explain(const double c[NC]) {
     }
     if (on[SBE]) {                                                   /* the core counts its stalls */
         double B = least(c[SBE], C - f);
-        double rest = C - f - B;
+        double rest = C - f - B, Q = 0;                              /* Q: front-end stalls without a counted cause */
+        if (on[SFE]) {
+            int known = !isnan(cost[0]) || !isnan(cost[1]);
+            double mis = isnan(cost[0]) ? 0 : cost[0], fetch = isnan(cost[1]) ? 0 : cost[1], cause = least(mis + fetch, F);
+            e.fe = known ? cause : NM; e.mis = known && mis + fetch > 0 ? cause * mis / (mis + fetch) : known ? 0 : NM;
+            e.fetch = known ? cause - e.mis : NM;
+            Q = F - cause;
+        }
+        double top = B + Q;                                          /* the most that can be waiting for memory */
+        e.be = B; e.fe0 = Q;
         e.issue = on[SFE] ? rest : on[INS] && peak_ipc > 0 ? least(c[INS] / peak_ipc, rest) : NM;
         e.un = isnan(e.issue) ? rest : rest - e.issue;
         if (on[SBM]) e.mem = e.lo = e.hi = least(c[SBM], B);
-        else if (lv_ok) { e.lo = least(lo, B); e.hi = least(hi, B); e.mem = (e.lo + e.hi) / 2; }
-        if (isnan(e.mem)) e.un += B; else e.res = B - e.mem;
+        else if (lv_ok) { e.lo = least(lo, top); e.hi = least(hi, top); e.mem = (e.lo + e.hi) / 2; }
+        if (isnan(e.mem)) { e.un += B; e.nocause = Q; } else { e.res = pos(B - e.mem); e.nocause = Q - pos(e.mem - B); }
+        e.un += e.nocause;
     } else {                                                         /* no stall counters: demands x prices */
         double R, fp = on[FOP] || on[VOP] ? (c[FOP] + c[VOP]) * fp_wait : 0, m = 0, s = 1;
         e.issue = on[INS] && peak_ipc > 0 ? least(c[INS] / peak_ipc, C) : NM;
@@ -1152,11 +1202,12 @@ static expl_t explain(const double c[NC]) {
 }
 
 /* one row to explain: averages per run; delay: time ready but without a core (-1 = unknown) */
-typedef struct { char name[32]; double c[NC], run, delay, wall, runs, faults; long ivcs, vcs, mux, lost, neg; } row_t;
+typedef struct { char name[32]; double c[NC], run, delay, wall, runs, faults; long ivcs, vcs, mux, lost, neg;
+    int known; double rate[3]; } row_t;   /* known: rate[] = mispredicts, instruction misses, instruction walks per instruction */
 enum { C_COMPUTE, C_MEMORY, C_FRONT, C_SYSTEM, C_WAITING, C_UNEXPL, NCAT };
 static const char *catname[NCAT] = { "COMPUTE", "MEMORY", "FRONT-END", "SYSTEM", "WAITING", "UNEXPLAINED" };
 typedef struct {                          /* shares of the row's wall time; NM = not measured */
-    double cat[NCAT], issue, res, near, far, lo, hi, fetch, mis, faults, sysother, preempt, blocked, device; expl_t e;
+    double cat[NCAT], issue, res, near, far, lo, hi, fetch, mis, faults, sysother, preempt, blocked, device, be, fe0, nocause; expl_t e;
 } split_t;
 
 static split_t split_time(const row_t *w) {
@@ -1176,11 +1227,17 @@ static split_t split_time(const row_t *w) {
         r.cat[C_SYSTEM] = (run - user) / wall;
         if (fault_ns > 0) { r.faults = least(w->faults * fault_ns / wall, r.cat[C_SYSTEM]); r.sysother = r.cat[C_SYSTEM] - r.faults; }
     } else user = run;
-    r.e = explain(w->c);
+    double cost[2] = { NM, NM };
+    if (w->known && on[INS]) {
+        cost[0] = w->rate[0] * w->c[INS] * miss_price;
+        cost[1] = w->c[INS] * (w->rate[1] * imiss_price + w->rate[2] * walk_price);
+    }
+    r.e = explain(w->c, cost);
     if (r.e.counted) {
         double k = user / wall / w->c[CYC];
         r.issue = r.e.issue * k; r.res = r.e.res * k; r.near = r.e.near * k; r.far = r.e.far * k;
         r.lo = r.e.lo * k; r.hi = r.e.hi * k; r.fetch = r.e.fetch * k; r.mis = r.e.mis * k;
+        r.be = r.e.be * k; r.fe0 = r.e.fe0 * k; r.nocause = r.e.nocause * k;
         r.cat[C_FRONT] = r.e.fe * k; r.cat[C_MEMORY] = r.e.mem * k;
         if (!isnan(r.issue) || !isnan(r.res)) r.cat[C_COMPUTE] = (isnan(r.issue) ? 0 : r.issue) + (isnan(r.res) ? 0 : r.res);
         r.cat[C_UNEXPL] = r.e.un * k;
@@ -1190,7 +1247,7 @@ static split_t split_time(const row_t *w) {
         for (int i = 0; i < NCAT; i++) if (i != C_SYSTEM && !isnan(r.cat[i])) { d += r.cat[i]; r.cat[i] = i == C_WAITING ? 0 : NM; }
         if (r.preempt > 0) d -= r.preempt;
         r.device = d; r.cat[C_WAITING] = d + (r.preempt > 0 ? r.preempt : 0); if (!isnan(r.blocked)) r.blocked = 0;
-        r.issue = r.res = r.near = r.far = r.lo = r.hi = r.fetch = r.mis = NM;
+        r.issue = r.res = r.near = r.far = r.lo = r.hi = r.fetch = r.mis = r.be = r.fe0 = r.nocause = NM;
     }
     return r;
 }
@@ -1211,7 +1268,10 @@ static void sub_name(char *out, size_t n, double a, const char *an, double b, co
 }
 /* "CATEGORY / sub-category". Close sub-categories: "COMPUTE / waiting on results + issue"; close
  * categories: "COMPUTE / issue and MEMORY / off-chip", always in the order of the table.
- * A detail pass does not count what divides the time, so it gives no label.                     */
+ * A detail pass does not count what divides the time, so it gives no label.
+ * (uncertain): at one end of the MEMORY range, a category that is not named would be the largest.
+ * (depends on front-end stalls): the same if the stalls without a counted cause were FRONT-END or
+ * waiting for results.                                                                         */
 static void label_of(const split_t *r, char *out, size_t n) {
     int b = biggest(r->cat), named[NCAT] = {0}, first = 1;
     out[0] = 0;
@@ -1227,15 +1287,92 @@ static void label_of(const split_t *r, char *out, size_t n) {
         if (i == C_MEMORY) sub_name(out, n, r->far, "off-chip", r->near, "on-chip");
         if (i == C_FRONT) sub_name(out, n, r->mis, "mispredicts", r->fetch, "instruction fetch");
         if (i == C_SYSTEM) sub_name(out, n, r->faults, "page faults", r->sysother, "other");
+        if (i == C_UNEXPL && r->nocause > 0) sub_name(out, n, r->nocause, "front-end stalls", r->cat[i] - r->nocause, "other");
         if (i == C_WAITING && r->device > 0) sub_name(out, n, r->device, "device", r->preempt, "preempted");
         else if (i == C_WAITING) sub_name(out, n, r->preempt, "preempted", r->blocked, "blocked");
     }
-    if (!isnan(r->cat[C_MEMORY]) && !isnan(r->lo) && !isnan(r->res)) {   /* at either end of the range, is the largest one named? */
-        double c[2][NCAT]; memcpy(c[0], r->cat, sizeof c[0]); memcpy(c[1], r->cat, sizeof c[1]);
-        c[0][C_COMPUTE] += c[0][C_MEMORY] - r->lo; c[0][C_MEMORY] = r->lo;
-        c[1][C_COMPUTE] += c[1][C_MEMORY] - r->hi; c[1][C_MEMORY] = r->hi;
-        if (!named[biggest(c[0])] || !named[biggest(c[1])]) add_text(out, n, " (uncertain)");
+    int unsure = 0, fronts = 0;
+    if (!isnan(r->cat[C_MEMORY]) && !isnan(r->lo) && !isnan(r->res)) {
+        double base = isnan(r->issue) ? 0 : r->issue, be = isnan(r->be) ? r->res + r->cat[C_MEMORY] : r->be, end[2] = { r->lo, r->hi };
+        for (int i = 0; i < 2; i++) {                    /* MEMORY takes back-end stalls first, then front-end stalls */
+            double c[NCAT]; memcpy(c, r->cat, sizeof c);
+            c[C_MEMORY] = end[i]; c[C_COMPUTE] = base + pos(be - end[i]);
+            if (!isnan(r->nocause)) c[C_UNEXPL] += r->fe0 - pos(end[i] - be) - r->nocause;
+            unsure |= !named[biggest(c)];
+        }
     }
+    for (int i = 0; i < 2 && r->nocause > 0; i++) {
+        double c[NCAT]; memcpy(c, r->cat, sizeof c); int to = i ? C_COMPUTE : C_FRONT;
+        c[C_UNEXPL] -= r->nocause; c[to] = (isnan(c[to]) ? 0 : c[to]) + r->nocause;
+        fronts |= !named[biggest(c)];
+    }
+    if (unsure) add_text(out, n, " (uncertain)");
+    if (fronts && !named[C_UNEXPL]) add_text(out, n, " (depends on front-end stalls)");
+}
+/* PMU_CAUSES=pass2.csv:pass4.csv : the CSVs that the detail passes of the same program wrote. For each
+ * thread and section: events per instruction, which describe another run of the same work.      */
+#define MAXCAUSE 512
+#define MAXR 256                 /* most threads of a program */
+typedef struct { char thread[32], section[32]; double ev[3], ins[3]; } cause_t;
+static cause_t cause_tab[MAXCAUSE]; static int ncause;
+static void plain_name(char *out, const char *in) {          /* "name:1234" -> "name": thread ids differ from run to run */
+    snprintf(out, 32, "%.31s", in); char *p = strrchr(out, ':');
+    if (p && p[1] && strspn(p + 1, "0123456789") == strlen(p + 1)) *p = 0;
+}
+#if defined(__linux__)
+/* Threads started by libraries inherit the name of their creator, so a name can appear several times in one list. The
+ * first one is the named thread; the others are kept apart, together, under "name+".                               */
+static void list_name(char *out, const char *name, char seen[][32], int *nseen) {
+    char t[32]; plain_name(t, name); int again = 0;
+    for (int i = 0; i < *nseen; i++) again |= !strcmp(seen[i], t);
+    if (!again && *nseen < MAXR) memcpy(seen[(*nseen)++], t, 32);
+    snprintf(out, 32, "%.30s%s", t, again ? "+" : "");
+}
+#endif
+static cause_t *cause_row(const char *thread, const char *section, int make) {
+    char t[32]; plain_name(t, thread);
+    for (int i = 0; i < ncause; i++) if (!strcmp(cause_tab[i].thread, t) && !strcmp(cause_tab[i].section, section)) return &cause_tab[i];
+    if (!make || ncause == MAXCAUSE) return NULL;
+    cause_t *c = &cause_tab[ncause++]; memset(c, 0, sizeof *c);
+    memcpy(c->thread, t, 32); snprintf(c->section, 32, "%.31s", section);
+    return c;
+}
+#if defined(__linux__)
+static void causes_load(const char *paths) {
+    static const int want[3] = { BMP, I1, ITW }; static char list[4096], line[4096]; char *save = NULL;
+    snprintf(list, sizeof list, "%s", paths);
+    for (char *path = strtok_r(list, ":", &save); path; path = strtok_r(NULL, ":", &save)) {
+        FILE *f = fopen(path, "r"); int at[6] = { -1, -1, -1, -1, -1, -1 };      /* thread section instructions, 3 events */
+        if (!f) { printf("causes:   cannot read %s\n", path); continue; }
+        static char seen[MAXR][32]; int nseen = 0;
+        for (int row = 0; fgets(line, sizeof line, f); row++) {
+            char *cell[80], *p = line; int n = 0;
+            while (p && n < 80) { cell[n++] = p; p = strchr(p, ','); if (p) *p++ = 0; }
+            cell[n - 1][strcspn(cell[n - 1], "\r\n")] = 0;
+            if (row == 0) {
+                const char *name[6] = { "thread", "section", cname[INS], cname[want[0]], cname[want[1]], cname[want[2]] };
+                for (int i = 0; i < n; i++) for (int k = 0; k < 6; k++) if (!strcmp(cell[i], name[k])) at[k] = i;
+                if (at[0] < 0 || at[1] < 0 || at[2] < 0) { printf("causes:   %s is not a CSV of this harness\n", path); break; }
+                continue;
+            }
+            char who[32]; snprintf(who, sizeof who, "%.31s", cell[at[0]]);
+            if (!strcmp(cell[at[1]], "whole-program")) list_name(who, cell[at[0]], seen, &nseen);
+            if (at[2] >= n || !cell[at[2]][0]) continue;
+            for (int k = 0; k < 3; k++) {
+                if (at[3 + k] < 0 || at[3 + k] >= n || !cell[at[3 + k]][0]) continue;
+                cause_t *c = cause_row(who, cell[at[1]], 1);
+                if (c) { c->ev[k] += atof(cell[at[3 + k]]); c->ins[k] += atof(cell[at[2]]); }
+            }
+        }
+        fclose(f);
+    }
+    printf("causes:   front-end events of %d threads or sections, from the detail passes\n", ncause);
+}
+#endif
+static void causes_apply(row_t *r, const char *thread, const char *section) {
+    const cause_t *c = cause_row(thread, section, 0);
+    r->known = 0;
+    for (int k = 0; k < 3; k++) { r->rate[k] = c && c->ins[k] > 0 ? c->ev[k] / c->ins[k] : 0; r->known |= c && c->ins[k] > 0; }
 }
 static void pct(double v) { if (!isnan(v)) printf(" %6.1f%%", 100 * v); else printf("     n/m"); }
 static void num(double v, int ok) { if (ok && !isnan(v)) printf(" %7.2f", v); else printf("     n/m"); }
@@ -1263,19 +1400,19 @@ static void print_tables(const char *what, row_t *rows, int n, int total_row) {
     for (int i = 0; i < n; i++) if (split_time(&rows[i]).e.counted != 2) full = 1;
     if (!full) {                                               /* a detail pass: only what it can tell */
         printf("\n-- front end and address translation (share of wall time; the split of the time is in pass 1) --\n");
-        printf("%-14s %10s | %8s %8s %8s | %12s\n", what, "time ms", "FRONT-END", "fetch~", "mispred~", "data walks<=");
+        printf("%-14s %10s | %8s %8s %8s | %12s\n", what, "time ms", "fe stalls", "fetch<=", "mispr.<=", "data walks<=");
         for (int i = 0; i < n; i++) {
             row_t *t = &rows[i]; split_t r = split_time(t);
             if (total_row && i == n - 1) printf("----\n");
             printf("%-14s %10.2f | ", t->name, t->wall / 1e6); pct(r.cat[C_FRONT]); printf(" "); pct(r.fetch); printf(" "); pct(r.mis);
             printf(" |     "); pct(on[DTW] && walk_price > 0 ? least(t->c[DTW] * walk_price * ns_per_cycle / t->wall, 1) : NM); printf("\n");
         }
-        printf("(~ estimate; data walks: page-table walks x their price one at a time, so the most they can cost;\n"
+        printf("(<= the most it can cost; data walks: page-table walks x their price one at a time, so the most they can cost;\n"
                " in pass 1 this time is part of MEMORY)\n");
         return;
     }
 
-    int m_est = !on[SBM], f_est = !on[SFE], i_est = !(on[SFE] && on[SBE]);
+    int m_est = !on[SBM], f_est = 1, i_est = !(on[SFE] && on[SBE]);
     printf("\n-- where the time went: CATEGORIES (same on every board; share of wall time) --\n");
     printf("%-14s %10s | %8s %8s %9s %7s %7s %8s | %s\n", what, "time ms", i_est || m_est ? "COMPUTE~" : "COMPUTE",
            m_est ? "MEMORY~" : "MEMORY", f_est ? "FRONT-END~" : "FRONT-END", "SYSTEM", "WAITING", "UNEXPL.", "label");
@@ -1289,17 +1426,20 @@ static void print_tables(const char *what, row_t *rows, int n, int total_row) {
     printf("(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)\n");
 
     printf("\n-- sub-categories (the detail this board can give; share of wall time) --\n");
-    printf("%-14s | %7s %7s | %7s %8s %15s | %7s %7s | %7s %7s | %7s %7s %7s\n", what, i_est ? "issue~" : "issue", "results~", "on-chip~", "off-chip~",
-           "memory range", "fetch~", "mispr.~", "faults~", "other~", "preempt", "blocked", "device");
+    printf("%-14s | %7s %7s | %7s %8s %15s | %7s %7s %8s | %7s %7s | %7s %7s %7s\n", what, i_est ? "issue~" : "issue", "results~", "on-chip~", "off-chip~",
+           "memory range", "fetch~", "mispr.~", "no cause", "faults~", "other~", "preempt", "blocked", "device");
     for (int i = 0; i < n; i++) {
         split_t r = split_time(&rows[i]); char rg[32] = "n/m";
         if (!isnan(r.lo)) snprintf(rg, sizeof rg, "%.1f..%.1f%%", 100 * r.lo, 100 * r.hi);
         if (total_row && i == n - 1) printf("----\n");
         printf("%-14s |", rows[i].name); pct(r.issue); pct(r.res); printf(" |"); pct(r.near); printf(" "); pct(r.far); printf(" %15s |", rg);
-        pct(r.fetch); pct(r.mis); printf(" |"); pct(r.faults); pct(r.sysother); printf(" |");
+        pct(r.fetch); pct(r.mis); printf(" "); pct(r.nocause); printf(" |"); pct(r.faults); pct(r.sysother); printf(" |");
         pct(r.preempt); pct(r.blocked); pct(r.device); printf("\n");
     }
     printf("(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)\n");
+    if (on[SFE] && on[SBE])
+        printf("(no cause: front-end stalls that no counted event explains; part of UNEXPLAINED%s)\n",
+               ncause ? "" : ".\n The events are counted in the detail passes: run those first, then give their CSVs with PMU_CAUSES");
     if (cache_cpus[0] > 1 || cache_cpus[1] > 1 || cache_cpus[2] > 1)
         printf("(shared caches: each thread's own misses are counted, but the extra misses it suffers because other\n"
                " threads share the cache cannot be separated: that part is an estimate)\n");
@@ -1349,7 +1489,7 @@ static void print_quality(const row_t *rows, int n) {
 static void csv_header(FILE *f) {
     fprintf(f, "thread,section,runs,time_ms,compute_pct,memory_pct,frontend_pct,system_pct,waiting_pct,unexplained_pct,"
                "issue_pct,results_pct,onchip_pct,offchip_pct,memory_lo_pct,memory_hi_pct,fetch_pct,mispredict_pct,"
-               "faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,"
+               "faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,backend_stall_pct,fe_no_cause_pct,"
                "mem_alone_ms,mem_exposed_ms,mem_hidden_ms,label,pass,scaled,lost,backwards,page_faults");
     for (int k = 0; k < NC; k++) fprintf(f, ",%s", cname[k]);
     fprintf(f, "\n");
@@ -1360,7 +1500,7 @@ static void csv_row(FILE *f, const char *thread, const row_t *w) {
     double tau = ns_per_cycle / 1e6;
     fprintf(f, "%s,%s,%.0f,%.4f", thread, w->name, w->runs, w->wall / 1e6);
     for (int c = 0; c < NCAT; c++) cell(f, r.cat[c], 100, 2);
-    double v[] = { r.issue, r.res, r.near, r.far, r.lo, r.hi, r.fetch, r.mis, r.faults, r.sysother, r.preempt, r.blocked, r.device };
+    double v[] = { r.issue, r.res, r.near, r.far, r.lo, r.hi, r.fetch, r.mis, r.faults, r.sysother, r.preempt, r.blocked, r.device, r.be, r.nocause };
     for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) cell(f, v[i], 100, 2);
     cell(f, r.e.alone_cyc, tau, 4); cell(f, r.e.mem, tau, 4); cell(f, isnan(r.e.alone_cyc) ? NM : hidden_cyc(&r.e), tau, 4);
     fprintf(f, ",%s,%d,%ld,%ld,%ld", lab, pass, w->mux, w->lost, w->neg);
@@ -1385,6 +1525,7 @@ static int thread_rows(thr_t *t, row_t *rows) {                 /* one row per s
         snprintf(r->name, 32, "%s", t->sname[s]);
         to_row(&t->tot[s], (double)t->runs[s], r);
         r->ivcs = r->vcs = -1;
+        causes_apply(r, t->name, r->name);
     }
     return m;
 }
@@ -1436,6 +1577,12 @@ void pmu_report(void) {
     }
     const char *csv = getenv("PMU_CSV");                          /* PMU_CSV=file.csv: also save a CSV */
     if (shown && csv && pmu_save_csv(csv) == 0) printf("\nsaved %s\n", csv);
+#if defined(__linux__)
+    const char *maps = getenv("PMU_MAPS");                        /* PMU_MAPS=file: where program, libraries, heap and stacks lie */
+    FILE *in = maps ? fopen("/proc/self/maps", "r") : NULL, *to = in ? fopen(maps, "w") : NULL;
+    if (to) { char l[512]; while (fgets(l, sizeof l, in)) fputs(l, to); fclose(to); }
+    if (in) fclose(in);
+#endif
     fflush(stdout);
 }
 
@@ -1448,7 +1595,6 @@ void pmu_report(void) {
 #include <signal.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
-#define MAXR 256
 typedef struct { pid_t tid; grp_t g; int tck; uint64_t born; int done; row_t r; } trk_t;
 static trk_t trk[MAXR]; static int ntrk;
 
@@ -1506,6 +1652,8 @@ static void report_run(void) {
     for (int i = 0; i < n; i++) { dup[i] = 0; for (int j = 0; j < n; j++) if (j != i && !strcmp(rows[j].name, rows[i].name)) dup[i] = 1; }
     for (int i = 0; i < n; i++) if (dup[i]) { char b[32]; snprintf(b, sizeof b, "%.20s:%d", rows[i].name, (int)tids[i]); memcpy(rows[i].name, b, 32); }
     rows[n++] = all;
+    static char seen[MAXR][32]; int nseen = 0;
+    for (int i = 0; i < n; i++) { char who[32]; list_name(who, rows[i].name, seen, &nseen); causes_apply(&rows[i], who, "whole-program"); }
     print_tables("thread", rows, n, 1);
     print_quality(rows, n - 1);
     const char *csv = getenv("PMU_CSV");

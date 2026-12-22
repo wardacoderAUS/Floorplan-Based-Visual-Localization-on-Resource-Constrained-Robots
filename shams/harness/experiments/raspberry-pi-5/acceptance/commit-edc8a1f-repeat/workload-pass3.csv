@@ -1,0 +1,10 @@
+thread,section,runs,time_ms,compute_pct,memory_pct,frontend_pct,system_pct,waiting_pct,unexplained_pct,issue_pct,results_pct,onchip_pct,offchip_pct,memory_lo_pct,memory_hi_pct,fetch_pct,mispredict_pct,faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,mem_alone_ms,mem_exposed_ms,mem_hidden_ms,label,pass,scaled,lost,backwards,page_faults,cycles,instructions,L1D-misses,L2-misses,L3-misses,stall-backend,stall-memory,stall-frontend,stall-dependency,active-cycles,mispredicts,fp-ops,simd-ops,data-walks,loads,stores,int-ops,branches,L1I-misses,L2I-misses,instr-walks
+workload,whole-program,1,221.2294,,,0.04,5.27,91.96,,,,,,,,,,4.91,0.36,4.57,87.39,,,,,(detail pass),3,0,0,0,4158,14698213,29466310,,,,,,223693,,,,,,,39408,4274881,4342253,4217674,,,
+compute,whole-program,1,67.0694,,,0.02,0.27,0.26,,,,,,,,,,0.02,0.25,0.12,0.15,,,,,(detail pass),3,0,0,0,5,160036304,160002481,,,,,,28799,,,,,,,1314,517,40002346,40000448,,,
+rand-mem,whole-program,1,124.4091,,,0.01,0.32,0.07,,,,,,,,,,0.00,0.32,0.04,0.03,,,,,(detail pass),3,0,0,0,0,297289892,64001176,,,,,,15974,,,,,,,8000849,279,48003537,8000215,,,
+seq-mem,whole-program,1,97.9509,,,0.01,0.26,0.40,,,,,,,,,,0.00,0.26,0.32,0.09,,,,,(detail pass),3,0,0,0,0,233416060,536872099,,,,,,19782,,,,,,,134218922,285,268437971,134217951,,,
+sleeper,whole-program,1,113.2261,,,0.02,0.46,99.51,,,,,,,,,,0.00,0.45,8.88,90.63,,,,,(detail pass),3,0,0,0,2,77039,7629,,,,,,60440,,,,,,,1615,824,5377,1322,,,
+shared1,whole-program,1,201.2310,,,0.00,0.11,66.74,,,,,,,,,,0.00,0.11,66.72,0.02,,,,,(detail pass),3,0,0,0,0,160017512,160001918,,,,,,7481,,,,,,,973,459,40002051,40000353,,,
+shared2,whole-program,1,195.7997,,,0.00,0.11,65.82,,,,,,,,,,0.00,0.11,65.82,0.00,,,,,(detail pass),3,0,0,0,0,160012783,160001199,,,,,,9966,,,,,,,400,267,40000946,40000218,,,
+shared3,whole-program,1,193.3637,,,0.00,0.13,65.37,,,,,,,,,,0.00,0.13,65.37,0.00,,,,,(detail pass),3,0,0,0,0,160015623,160001199,,,,,,12654,,,,,,,413,259,40000941,40000218,,,
+ALL,whole-program,1,1214.2793,,,0.01,1.13,58.17,,,,,,,,,,0.90,0.23,33.78,24.39,,,,,(detail pass),3,0,0,0,4165,1185563426,1270354011,,,,,,378789,,,,,,,142263894,4277771,480795422,306438399,,,

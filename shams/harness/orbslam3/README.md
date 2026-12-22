@@ -91,11 +91,24 @@ In the first try `orb-extract` ran at one of two speeds, fixed for a whole run (
 To test whether the random placement of code and data explains it, repeat without address randomisation:
 
 ```bash
-LAYOUT=fixed DETAIL=no OUT=experiments/raspberry-pi-5/orbslam3-fixed-layout \
+LAYOUT=fixed OUT=experiments/raspberry-pi-5/orbslam3-fixed-layout \
   bash orbslam3/run_orbslam3.sh raspberry-pi-5 ~/datasets/MH_01_easy 5
 ```
 
-If all five runs then have the same speed, the hypothesis holds; if both speeds still appear, it is wrong.
+If all five runs then have the same speed, this supports the hypothesis; if both speeds still appear, it is wrong.
+
+The front-end stalls that depend on the position of a loop ([`../experiments/raspberry-pi-5/loop-position/`](../experiments/raspberry-pi-5/loop-position/)) are a similar effect, but not an
+explanation as it stands: they did not change the time, and randomisation moves whole pages, so a loop keeps its position inside a 32-byte block in every run. What differs
+between runs is which pages are used.
+
+| Recorded in every run | To see |
+|---|---|
+| `run<i>.csv`: time, cycles, `stall-frontend`, `stall-backend`, misses of `orb-extract` | where the extra cycles of the slow runs are counted |
+| `pass<p>.csv`: mispredicts, instruction-cache misses, instruction page walks | whether events support a front-end cause. These are other runs: note whether each was slow or fast |
+| `maps-run<i>.txt` and `code-addresses.txt` | the address of every function in every run: do slow and fast runs differ in it? |
+| checksums of the program and the library | that all runs used the same program |
+
+Not recorded: the physical addresses of the pages, which decide the place in the level-2 cache. Reading them needs administrator rights.
 
 ## Dataset
 
@@ -145,7 +158,8 @@ trajectories are in the archive. The new runs are pending; afterwards both can b
 - **Label:** made from the medians by the same rule as in the harness: causes within 6 points of the largest are
   all named, because their order could change with the run. If not every run gives this label, the number that does is added.
 - **Counters:** the split of the time comes from pass 1. Instruction mix, mispredicts, page walks and instruction-cache
-  misses come from one extra run per group (`pass<p>.csv`), so they describe another run of the same work.
+  misses come from one extra run per group (`pass<p>.csv`), so they describe another run of the same work. These runs are made first; the front-end events are then used to
+  divide the front-end stalls of pass 1. The tables show all front-end stalls and those without a counted cause; a label that depends on them says so.
 - **Runs:** each table cell is the median of the runs; `summary.csv` gives the minimum and
   maximum.
 - **Checkpoint cost:** the mean tracking time per frame with checkpoints on and off.

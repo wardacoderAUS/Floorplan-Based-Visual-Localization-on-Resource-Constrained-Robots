@@ -5,7 +5,8 @@ Results of the current harness on this board. The first try, with its own result
 
 | Folder | What it is | Status |
 |---|---|---|
-| [`acceptance/`](acceptance/) | can the harness be trusted on this board? | three runs, each failed by one line; to be repeated |
+| [`acceptance/`](acceptance/) | can the harness be trusted on this board? | one pass, then one failure with the same code: **not confirmed**; to be repeated |
+| [`loop-position/`](loop-position/) | why the explanation of `lookup` changed although its time did not | done |
 | `test-programs/` | board check, `workload.c`, `checkpoints_example.c` | waits until the acceptance test passes |
 | `orbslam3/` | ORB-SLAM3 on EuRoC MH_01_easy | waits until the acceptance test passes |
 

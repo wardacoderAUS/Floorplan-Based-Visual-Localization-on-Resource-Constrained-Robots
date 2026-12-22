@@ -137,6 +137,58 @@ static void detail_pass(void) {
     pass = 1;
 }
 
+/* lookup of checkpoints_example.c on the Raspberry Pi 5, per call: the same work in three runs. Where the waiting is
+ * counted depends on the position of the loop; the misses and the time do not.                              */
+static void front_end(void) {
+    printf("\n-- front-end stalls: a cause only as far as events support it --\n");
+    static const int k[] = { M1, M2, M3, SBE, SFE, INS };
+    use(k, 6); works[CYC] = 1; can_system = have_cpu_clock = 1; ns_per_cycle = 1 / 2.399; price_ok = 1; nlev = 3;
+    double al[] = { 7.5, 35.7, 268.2 }, to[] = { 0.4, 5.6, 28.3 }; memcpy(alone, al, sizeof al); memcpy(together, to, sizeof to);
+    miss_price = 20.8; imiss_price = 7.5; walk_price = 20;
+    struct { const char *what; double cyc, m1, m2, m3, be, fe, old; } t[] = {
+        { "loop inside one 32-byte block",  591437, 20001, 20128, 19445, 553600,    237, 91.8 },
+        { "loop across two blocks",         592152, 20001, 20118, 19470, 470702,  84145, 78.1 },
+        { "the run with 24% front end",     591637, 20002, 20128, 19473, 407638, 143709, 67.6 },
+    };
+    double lo = 1, hi = 0;
+    for (int i = 0; i < 3; i++) {
+        double ms = t[i].cyc * ns_per_cycle / 1e6; row_t r = row("lookup", ms, ms, 0, t[i].cyc, 120200, t[i].m1, t[i].m2, t[i].m3, t[i].be, t[i].fe);
+        split_t s = split_time(&r); lo = least(lo, s.cat[C_MEMORY]); hi = fmax(hi, s.cat[C_MEMORY]);
+        CHECK(!strcmp(label(r), "MEMORY / off-chip") && fabs(total(r) - 1) < 0.001, t[i].what, "MEMORY %.1f%% (before: %.1f%%), %s", 100 * s.cat[C_MEMORY], t[i].old, label(r));
+    }
+    CHECK(hi - lo < 0.03, "  MEMORY agrees within 3 points", "%.1f points", 100 * (hi - lo));
+    /* branchy of demo.c: 27.6% front-end stalls, no misses. Without events: no cause. With its mispredicts: FRONT-END */
+    double C = 2006191, ms = C * ns_per_cycle / 1e6; row_t r = row("branchy", ms, ms, 0, C, 900262, 2, 5, 3, 373602, 554427);
+    split_t s = split_time(&r);
+    CHECK(isnan(s.cat[C_FRONT]) && fabs(s.nocause - 0.276) < 0.002, "random branches, no events given: FRONT-END is n/m", "no cause %.1f%%", 100 * s.nocause);
+    r.known = 1; r.rate[0] = 0.1; r.rate[1] = r.rate[2] = 0; s = split_time(&r);
+    CHECK(fabs(s.cat[C_FRONT] - 0.276) < 0.002 && s.nocause < 1e-9 && s.fetch < 1e-9, "with 0.1 mispredicts per instruction: all of it is FRONT-END", "FRONT-END %.1f%%", 100 * s.cat[C_FRONT]);
+    r.rate[0] = 0.01; s = split_time(&r);
+    CHECK(fabs(s.cat[C_FRONT] - 0.01 * 900262 * 20.8 / C) < 1e-6 && fabs(total(r) - 1) < 0.001, "with 0.01: only what they can cost", "FRONT-END %.1f%%, no cause %.1f%%", 100 * s.cat[C_FRONT], 100 * s.nocause);
+    r = row("fetch", ms, ms, 0, C, 0.4 * C, 0, 0, 0, 0.1 * C, 0.7 * C); r.known = 1; r.rate[0] = 0; r.rate[1] = 0.25; r.rate[2] = 0;
+    CHECK(!strcmp(label(r), "FRONT-END / instruction fetch"), "many instruction-cache misses", "%s", label(r));
+    r.rate[1] = 0.0001;
+    CHECK(!strncmp(label(r), "UNEXPLAINED / front-end stalls", 30), "the same stalls, but no misses: no cause is claimed", "%s", label(r));
+    r = row("x", ms, ms, 0, C, C, 0, 0, 0, 0.05 * C, 0.53 * C); r.known = 1; r.rate[0] = 0.30 / 20.8; r.rate[1] = r.rate[2] = 0;
+    CHECK(!strcmp(label(r), "COMPUTE / issue (depends on front-end stalls)"), "a label that these stalls could change says so", "%s", label(r));
+}
+
+/* the CSVs of the detail passes: matched by thread and section, library threads apart from the named one */
+static void causes_file(void) {
+    printf("\n-- events from the detail passes --\n");
+    const char *path = "/tmp/pmu-test-causes.csv"; FILE *f = fopen(path, "w");
+    if (!f) { check(0, "write a file in /tmp", ""); return; }
+    fprintf(f, "thread,section,instructions,mispredicts,L1I-misses,instr-walks\nTracking:11,whole-program,1000,10,,\n"
+               "Tracking:12,whole-program,500,50,,\nTracking:13,whole-program,500,50,,\nmain,lookup,2000,2,,\n");
+    fclose(f); ncause = 0; causes_load(path); remove(path);
+    row_t a, b, c, d; memset(&a, 0, sizeof a); b = c = d = a;
+    causes_apply(&a, "Tracking:77", "whole-program"); causes_apply(&b, "Tracking+", "whole-program");
+    causes_apply(&c, "main", "lookup"); causes_apply(&d, "main", "init");
+    CHECK(a.known && fabs(a.rate[0] - 0.01) < 1e-9 && fabs(b.rate[0] - 0.1) < 1e-9, "the named thread and its library threads stay apart", "%.3f and %.3f per instruction", a.rate[0], b.rate[0]);
+    CHECK(c.known && fabs(c.rate[0] - 0.001) < 1e-9 && !d.known, "sections are matched; a section without events stays unknown", "%.3f, known %d", c.rate[0], d.known);
+    ncause = 0;
+}
+
 static void others(void) {
     printf("\n-- boards with other counters (made-up counts) --\n");
     /* no stall counters, no 3rd level: Cortex-A57 (Jetson Nano) */
@@ -166,7 +218,7 @@ static void others(void) {
 }
 
 int main(void) {
-    windows(); prices(); pi5(); close_shares(); detail_pass(); others();
+    windows(); prices(); pi5(); close_shares(); detail_pass(); front_end(); causes_file(); others();
     printf("\n%s (%d failed)\n", bad ? "FAIL" : "PASS", bad);
     return bad != 0;
 }

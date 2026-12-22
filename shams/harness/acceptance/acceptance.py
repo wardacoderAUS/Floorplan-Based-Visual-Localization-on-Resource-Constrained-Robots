@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """acceptance.py - can the harness be trusted on THIS board? Run it on the board, before any experiment.
 
-    python3 acceptance/acceptance.py [output folder]        (from shams/harness; about 2-4 minutes)
+    python3 acceptance/acceptance.py [output folder]        (from shams/harness; about 5-10 minutes)
 
 It builds the harness, runs programs whose answer is known, and prints PASS, FAIL or SKIP per line:
   - before running: the compiler kept all the arithmetic of the test programs
-  - 5 runs of workload.c under pmurun and 5 runs of checkpoints_example.c (pass 1)
-  - 1 run of demo.c (front end), 1 run of workload.c per detail pass, 2 board-only runs of an -O3 build
-  - 5 runs of border_case.c and 1 per detail pass: counts and cycles are checked, its label is only printed
+  - 2 board-only runs of an -O3 build
+  - workload.c, checkpoints_example.c, border_case.c, fetch_case.c: 1 run per detail pass, then 5 runs of pass 1, which
+    get the front-end events of the detail passes (PMU_CAUSES). demo.c: the same with 1 run of pass 1
+    (border_case.c: counts and cycles are checked, its label is only printed)
+  - workload.c and checkpoints_example.c built with their loops at other positions in memory: the same with 3 runs
 The folder also keeps the state of the machine and the checksums of the code (system.txt, code-used.txt).
 A label that names two causes (" + " or " and ") does not pass where one cause is expected.
 SKIP: the board does not have the counter the line needs. Exit code 0 only if nothing FAILED.
@@ -18,6 +20,8 @@ import csv, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.join(HERE, "..", "pmu_harness")
 RUNS = 5
+LAYOUT = ("-O2", "-falign-loops=64", "-falign-functions=64")      # the same code, but every loop starts a 64-byte line
+CALLS = 4096 * 3000          # fetch_case.c: calls of the small functions
 PASSES = 40e6               # compute (workload.c) and compute-4 (border_case.c): passes of the loop
 READS = 8e6                  # rand-mem: random reads in 64 MB (workload.c)
 TABLE = 64 * 2 ** 20         # checkpoints_example.c: bytes first touched in "init"
@@ -59,7 +63,8 @@ def run(out, tag, cmd, **env):
     """run once; return (text, {(thread, section): row of the CSV})"""
     path = os.path.join(out, tag + ".csv")
     e = dict(os.environ, PMU_CSV=path, PMU_SWEEP=os.path.join(out, tag + "-sweep.csv"))
-    e.pop("PMU_OFF", None); e.pop("PMU_PASS", None)
+    for k in ("PMU_OFF", "PMU_PASS", "PMU_CAUSES", "PMU_MAPS"):
+        e.pop(k, None)
     e.update(env)
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=e, universal_newlines=True)
     text = p.communicate()[0]
@@ -68,6 +73,13 @@ def run(out, tag, cmd, **env):
     if p.returncode != 0:
         say("      %s ended with code %s" % (tag, p.returncode))
     return load(out, tag)
+
+
+def series(out, tag, cmd, passes, runs):
+    """the detail passes, then `runs` runs of pass 1 that use their front-end events: (runs, detail passes)"""
+    detail = [run(out, "%s-pass%d" % (tag, p), cmd, PMU_PASS=str(p)) for p in range(2, passes + 1)]
+    causes = ":".join(os.path.join(out, "%s-pass%d.csv" % (tag, p)) for p in range(2, passes + 1))
+    return [run(out, "%s%d" % (tag, i + 1), cmd, PMU_CAUSES=causes) for i in range(runs)], detail
 
 
 def load(folder, tag):
@@ -140,23 +152,32 @@ def main():
     border = build(out, "border_case", ["border_case.c"])
     chk = build(out, "checkpoints", ["pmu.c", "checkpoints_example.c"])
     demo = build(out, "demo", ["pmu.c", "demo.c"])
+    fetch = build(out, "fetch_case", ["fetch_case.c"])
+    workload2 = build(out, "aligned-workload", ["workload.c"], LAYOUT)
+    chk2 = build(out, "aligned-checkpoints", ["pmu.c", "checkpoints_example.c"], LAYOUT)
 
     say("-- test programs: the compiler kept all the arithmetic --")
     for source, function, want in (("workload.c", "compute", 2), ("demo.c", "arithmetic", 2), ("checkpoints_example.c", None, 3), ("border_case.c", "compute4", 4)):
         n = multiplies(source, function)
         check(n == want, "%s: %d fp multiplies per pass" % (source + (" " + function + "()" if function else ""), want), "%d in the machine code" % n)
 
+    asm = subprocess.check_output(["gcc", "-O2", "-S", "-o", "-", os.path.join(CODE, "fetch_case.c")], universal_newlines=True)
+    n = len(set(re.findall(r"^\s+(?:bl|callq?|jal)\s+(f1[0-9a-f]{3})\b", asm, re.M)))
+    check(n == 4096, "fetch_case.c: 4096 different functions are called", "%d in the machine code" % n)
+
     say("\nrunning (output in %s) ..." % out)
-    w = [run(out, "workload%d" % (i + 1), [pmurun, workload]) for i in range(RUNS)]
-    c = [run(out, "checkpoints%d" % (i + 1), [chk]) for i in range(RUNS)]
-    texts = [t for t, _ in w + c]
-    m = re.search(r"^pass:\s+\d+ of (\d+)", texts[0], re.M)
-    passes = int(m.group(1)) if m else 0
-    detail = [run(out, "workload-pass%d" % p, [pmurun, workload], PMU_PASS=str(p)) for p in range(2, passes + 1)]
-    b4 = [run(out, "border%d" % (i + 1), [pmurun, border]) for i in range(RUNS)]
-    b4_detail = [run(out, "border-pass%d" % p, [pmurun, border], PMU_PASS=str(p)) for p in range(2, passes + 1)]
-    demo_rows = run(out, "demo1", [demo])[1]
     o3 = [run(out, "board-O3-%d" % i, [pmurun3])[0] for i in (1, 2)]
+    m = re.search(r"^pass:\s+\d+ of (\d+)", o3[0], re.M)
+    passes = int(m.group(1)) if m else 0
+    w, detail = series(out, "workload", [pmurun, workload], passes, RUNS)
+    c, c_detail = series(out, "checkpoints", [chk], passes, RUNS)
+    b4, b4_detail = series(out, "border", [pmurun, border], passes, RUNS)
+    fe, fe_detail = series(out, "fetch", [pmurun, fetch], passes, RUNS)
+    dm, dm_detail = series(out, "demo", [demo], passes, 1)
+    w2, w2_detail = series(out, "aligned-workload", [pmurun, workload2], passes, 3)
+    c2, c2_detail = series(out, "aligned-checkpoints", [chk2], passes, 3)
+    demo_rows, texts = dm[0][1], [t for t, _ in w + c]
+    everything = w + detail + c + c_detail + b4 + b4_detail + fe + fe_detail + dm + dm_detail + w2 + w2_detail + c2 + c2_detail
 
     m = re.search(r"^counters:.*$", texts[0], re.M)
     say("\n" + (m.group(0) if m else "no counters line"))
@@ -167,11 +188,11 @@ def main():
     say("\n-- counting --")
     have = "cycles" in texts[0]
     check(have, "the board gives cycles", "yes" if have else "no: check perf_event_paranoid and root/VM limits")
-    rows = [r for _, d in w + c + detail + b4 + b4_detail for r in d.values()]
+    rows = [r for _, d in everything for r in d.values()]
     raw = [k for k in (rows[0] if rows else {}) if k == "cycles" or k in COUNTERS]
     wrong = sum(1 for r in rows for k in raw if val(r, k) is not None and not 0 <= val(r, k) < 1e15)
     back = sum(int(val(r, "backwards") or 0) for r in rows)
-    check(wrong == 0 and back == 0 if have else None, "no negative or wrapped count in %d runs" % (len(w + c + detail + b4 + b4_detail)), "%d wrong values, %d backwards" % (wrong, back))
+    check(wrong == 0 and back == 0 if have else None, "no negative or wrapped count in %d runs" % len(everything), "%d wrong values, %d backwards" % (wrong, back))
     scaled, lost = (sum(int(val(r, k) or 0) for r in rows) for k in ("scaled", "lost"))
     check(scaled == 0 and lost == 0 if have else None, "no counter had to take turns", "%d windows scaled, %d lost" % (scaled, lost))
     clocks = [float(x) for t in texts for x in re.findall(r"clock ([+-][\d.]+)% since", t)]
@@ -215,6 +236,18 @@ def main():
     b, e = val(demo_rows.get(("main", "branchy")), "frontend_pct"), val(demo_rows.get(("main", "compute")), "frontend_pct")
     check(b >= 20 and b >= 4 * max(e, 1) if b is not None and e is not None else None, "random branches: FRONT-END high (>= 20%), and not for compute",
           "%s%% against %s%%" % (b, e))
+    n = [val(d.get(("fetch", P)), "L1I-misses") for _, d in fe_detail]
+    n = [x / CALLS for x in n if x is not None]
+    if n:
+        label(fe, ("fetch", P), "FRONT-END / instruction fetch", "fetch")
+    else:
+        check(None, "fetch -> FRONT-END / instruction fetch", "instruction-cache misses are not counted here")
+    check(min(n) >= 0.5 if n else None, "fetch: at least one instruction-cache miss per two calls", "%.2f per call" % n[0] if n else "not counted")
+    for i, (_, d) in enumerate(fe):
+        r = d.get(("fetch", P))
+        if val(r, "cycles"):
+            say("      fetch, run %d: %.2f cycles per call; front-end stalls %.1f%% of the cycles; FRONT-END %s%%, front-end stalls without a cause %s%%"
+                % (i + 1, val(r, "cycles") / CALLS, 100 * (val(r, "stall-frontend") or 0) / val(r, "cycles"), r.get("frontend_pct") or "n/m", r.get("fe_no_cause_pct") or "n/m"))
 
     say("\n-- counts --")
     l1 = [val(d.get(("rand-mem", P)), "L1D-misses") for _, d in w]
@@ -263,13 +296,34 @@ def main():
         stable(c, ("main", t), "checkpoint " + t, 3)
     stable(c, ("main", "init"), "checkpoint init", 5)      # one single 16 ms window per run, mostly the OS: less regular
 
+    say("\n-- loops at other positions in memory (built with %s) --" % " ".join(LAYOUT[1:]))
+    # The same instructions at other addresses. If the time does not change, the reasons must not change either. If it does
+    # change, the position is a real cause for this program and board, and its shares may differ: then nothing is judged.
+    def median(v):
+        v = sorted(x for x in v if x is not None)
+        return v[len(v) // 2] if v else None
+    for key, name, one, two, limit in ([(("main", s), "checkpoint " + s, c, c2, 5 if s == "init" else 3) for s in ("init", "compute", "lookup")]
+                                       + [((t, P), t, w, w2, 3) for t in ("compute", "rand-mem", "seq-mem")]):
+        A, B = ([d[key] for _, d in runs if key in d] for runs in (one, two))
+        ta, tb = (median([running_ms(r) for r in x]) for x in (A, B))
+        known = have and ta and tb
+        same = known and abs(tb / ta - 1) <= 0.02
+        la, lb = (sorted(set(r["label"] for r in x)) for x in (A, B))
+        gap = max((abs((median([of_running(r, k) or 0 for r in A]) or 0) - (median([of_running(r, k) or 0 for r in B]) or 0)), k[:-4]) for k in cats if k != "waiting_pct") if A and B else (0, "-")
+        fa, fb = (median([100 * (val(r, "stall-frontend") or 0) / val(r, "cycles") for r in x if val(r, "cycles")]) or 0 for x in (A, B))
+        if known:
+            say("      %s: %.4f and %.4f ms (%+.1f%%); front-end stalls counted: %.1f%% and %.1f%% of the cycles%s"
+                % (name, ta, tb, 100 * (tb / ta - 1), fa, fb, "" if same else "; the TIME changes with the position: not judged"))
+        check(la == lb if same else None, "%s: the same label in both builds" % name, ", ".join(sorted(set(la + lb))))
+        check(gap[0] <= limit if same else None, "%s: every category within %d points of running time" % (name + ", both builds", limit), "largest: %s %.1f" % (gap[1], gap[0]))
+
     total = [sum(val(r, k) or 0 for k in cats) for r in rows if (val(r, "pass") or 0) == 1 and (val(r, "time_ms") or 0) > 0]
     check(all(abs(x - 100) <= 1 for x in total), "the categories add up to 100% (+-1) in every row", "%.1f..%.1f%%" % (min(total), max(total)) if total else "-")
     if memory_direct:
         say("      (this board counts memory stalls directly: MEMORY is measured)")
 
     say("\nRESULT: %s   (%d passed, %d failed, %d skipped)" % ("FAIL" if results["FAIL"] else "PASS", results["PASS"], results["FAIL"], results["SKIP"]))
-    for x in ("pmurun", "pmurun-O3", "workload", "border_case", "checkpoints", "demo"):
+    for x in ("pmurun", "pmurun-O3", "workload", "border_case", "checkpoints", "demo", "fetch_case", "aligned-workload", "aligned-checkpoints"):
         os.remove(os.path.join(out, x))
     conditions(out, "after")
     with open(os.path.join(out, "acceptance.txt"), "w") as fh:

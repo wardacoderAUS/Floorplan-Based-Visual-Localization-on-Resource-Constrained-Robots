@@ -32,7 +32,7 @@ everywhere, run the program several times, and never overwrite earlier results.
 | `acceptance/` | the acceptance test: `acceptance.txt` and the runs behind it |
 | `host.txt` (Mac only) | macOS version, chip, cores, memory, Docker version and the CPUs/memory given to Docker |
 | `1-board-only/output.txt` | the hardware diagnosis alone: counters that work, prices, memory levels, counter scope |
-| `2-test-program/`, `3-checkpoints/` | `output.txt` (everything printed) and `run<i>.csv` (one line per thread or section); `detail.txt` and `pass<p>.csv` for the further groups of counters |
+| `2-test-program/`, `3-checkpoints/` | `output.txt` (everything printed) and `run<i>.csv` (one line per thread or section); `detail.txt` and `pass<p>.csv` for the further groups of counters, which are run first: their front-end events are used by the runs |
 
 ## Procedure on each board
 

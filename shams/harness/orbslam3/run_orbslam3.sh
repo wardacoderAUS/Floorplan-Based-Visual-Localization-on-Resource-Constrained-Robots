@@ -8,9 +8,13 @@
 #   system.txt                 the machine and its settings, before and after
 #   1-whole-program/           ORB-SLAM3 under pmurun, checkpoints OFF: every thread explained
 #   2-checkpoints/             ORB-SLAM3 with its checkpoints ON: every function section explained
-#   each: output.txt (everything printed), run<i>.csv, trajectories of each run
-#   2-checkpoints/pass<p>.csv  one extra run per further group of counters (instruction mix, front end);
-#                              DETAIL=no leaves them out
+#   each: pass<p>.csv          first, one extra run per further group of counters (instruction mix, front end);
+#                              DETAIL=no leaves them out, and FRONT-END is then not known
+#         output.txt (everything printed), run<i>.csv, trajectories of each run; the runs use the front-end
+#         events of the passes (PMU_CAUSES)
+#   2-checkpoints/maps-run<i>.txt  where program, libraries, heap and stacks lay in memory in that run
+#   code-addresses.txt         where the functions lie inside the library, and the checksums of the program:
+#                              together with the maps, the address of every function in every run
 # OUT=<folder> chooses another output folder. LAYOUT=fixed switches address randomisation off
 # (setarch -R), to test whether memory layout explains differences between runs.
 set -u
@@ -44,7 +48,7 @@ SLAM="$ORB/Examples/Monocular/mono_euroc $ORB/Vocabulary/ORBvoc.txt $ORB/Example
 
 one() {                                   # one <folder> <csv name> <env setting> <command>
   local dir="$OUT/$1" csv="$2" envset="$3"; shift 3
-  ( cd "$dir" && env $envset PMU_CSV="$dir/$csv.csv" PMU_SWEEP="$dir/sweep-$csv.csv" PMU_WHO=0 ${FIXED[@]+"${FIXED[@]}"} "$@" )
+  ( cd "$dir" && env $envset PMU_CAUSES="$CAUSES" PMU_MAPS="$dir/maps-$csv.txt" PMU_CSV="$dir/$csv.csv" PMU_SWEEP="$dir/sweep-$csv.csv" PMU_WHO=0 ${FIXED[@]+"${FIXED[@]}"} "$@" )
   for f in CameraTrajectory KeyFrameTrajectory; do       # keep each run's trajectory
     [ -e "$dir/$f.txt" ] && mv "$dir/$f.txt" "$dir/${f}_$csv.txt"
   done
@@ -56,20 +60,30 @@ run() {                                   # run <folder> <env setting> <command>
     one "$folder" "run$i" "$envset" "$@"
   done 2>&1 | tee "$OUT/$folder/output.txt"
 }
+# the further groups of counters, one run each, before the runs that use their front-end events
+CAUSES=
+N=$(cd "$OUT" && ./pmurun | sed -n 's/^pass: *[0-9]* of \([0-9]*\).*/\1/p' | head -1)
+[ "${DETAIL:-yes}" = no ] && N=1
+detail() {                                # detail <folder> <env setting> <command>
+  local folder="$1" envset="$2"; shift 2; mkdir -p "$OUT/$folder"; CAUSES=
+  for p in $(seq 2 "${N:-1}"); do
+    echo "########## counters: pass $p of $N ##########"
+    one "$folder" "pass$p" "$envset PMU_PASS=$p" "$@"
+  done > "$OUT/$folder/detail.txt" 2>&1
+  for p in $(seq 2 "${N:-1}"); do CAUSES="${CAUSES:+$CAUSES:}$OUT/$folder/pass$p.csv"; done
+  [ -s "$OUT/$folder/detail.txt" ] || rm -f "$OUT/$folder/detail.txt"
+}
+{ sha256sum "$ORB/lib/libORB_SLAM3.so" "$ORB/Examples/Monocular/mono_euroc"
+  echo "== functions of the library (address in the file, size, name)"
+  nm -CS --defined-only "$ORB/lib/libORB_SLAM3.so" | grep -iE ' [tw] .*(ORBextractor|Tracking::|LocalMapping::|Optimizer::|ORBmatcher::)'
+} > "$OUT/code-addresses.txt" 2>&1
 # 1. whole program: pmurun explains each thread (Tracking = the main thread, LocalMapping,
 #    LoopClosing, ...); the checkpoints inside are switched off
+detail 1-whole-program PMU_OFF=1 "$OUT/pmurun" $SLAM
 run 1-whole-program PMU_OFF=1 "$OUT/pmurun" $SLAM
 # 2. checkpoints: each function section, per thread (no pmurun: the checkpoints measure)
+detail 2-checkpoints PMU_WHO=0 $SLAM
 run 2-checkpoints   PMU_PASS=1  $SLAM
-# 3. the other groups of counters, one run each
-if [ "${DETAIL:-yes}" != no ]; then
-  n=$(sed -n 's/^pass: *[0-9]* of \([0-9]*\).*/\1/p' "$OUT/2-checkpoints/output.txt" | head -1)
-  for p in $(seq 2 "${n:-1}"); do
-    echo "########## counters: pass $p of $n ##########"
-    one 2-checkpoints "pass$p" "PMU_PASS=$p" $SLAM
-  done 2>&1 | tee "$OUT/2-checkpoints/detail.txt"
-fi
-
 conditions_after >> "$OUT/system.txt" 2>&1
 keep_code "$OUT"
 rm -f "$OUT/pmurun"

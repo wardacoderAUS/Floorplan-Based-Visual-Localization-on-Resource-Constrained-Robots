@@ -1,0 +1,78 @@
+-- test programs: the compiler kept all the arithmetic --
+PASS  workload.c compute(): 2 fp multiplies per pass                 2 in the machine code
+PASS  demo.c arithmetic(): 2 fp multiplies per pass                  2 in the machine code
+PASS  checkpoints_example.c: 3 fp multiplies per pass                3 in the machine code
+PASS  border_case.c compute4(): 4 fp multiplies per pass             4 in the machine code
+
+running (output in /home/shams/acceptance-4) ...
+
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+
+-- counting --
+PASS  the board gives cycles                                         yes
+PASS  no negative or wrapped count in 21 runs                        0 wrong values, 0 backwards
+PASS  no counter had to take turns                                   0 windows scaled, 0 lost
+PASS  the clock stays within 2% during a run                         largest change 0.1%
+
+-- prices --
+PASS  memory prices found in all 10 runs                             10 of 10
+PASS  prices positive and in order (nearer is cheaper)               8 / 36 / 268 cycles
+PASS  level 2 price stable within 10% (or 1 cycle)                   7.5..7.8 cycles
+PASS  level 3 price stable within 10% (or 1 cycle)                   34.1..36.1 cycles
+PASS  level 4 price stable within 10% (or 1 cycle)                   268.1..269.3 cycles
+PASS  peak speed the same for -O2 and -O3 -march=native builds       3.33..3.33 and 3.33..3.33 instr./cycle
+
+-- known answers (every run must agree) --
+PASS  compute -> COMPUTE / waiting on results                        COMPUTE / waiting on results
+PASS  rand-mem -> MEMORY                                             MEMORY / off-chip
+PASS  sleeper -> WAITING / blocked                                   WAITING / blocked
+PASS  shared1 -> WAITING / preempted                                 WAITING / preempted
+PASS  shared2 -> WAITING / preempted                                 WAITING / preempted
+PASS  shared3 -> WAITING / preempted                                 WAITING / preempted
+PASS  checkpoint compute -> COMPUTE / waiting on results             COMPUTE / waiting on results
+PASS  checkpoint lookup -> MEMORY                                    MEMORY / off-chip
+PASS  checkpoint init -> SYSTEM / page faults                        SYSTEM / page faults
+      init: 4097 page faults for 64 MB = 16 KB per fault (page size 16 KB; more per fault: large pages in use)
+PASS  random branches: FRONT-END high (>= 20%), and not for compute  27.39% against 0.05%
+
+-- counts --
+PASS  rand-mem: L1 misses within 2% of 8 M reads                     7.992..7.992 M
+      misses, M (L1 / L2 / L3): rand-mem 7.99 / 8.04 / 7.67   seq-mem 0.50 / 0.19 / 8.14
+      (seq-mem with far more L3 than L2 misses: the extra lines were fetched ahead by the prefetcher)
+PASS  compute: 80 M fp operations (160 M if not fused)               80 M
+PASS  compute-4: 160 M fp operations (320 M if not fused)            160 M
+
+-- two causes of the same size (border_case.c: no expected label) --
+      compute, run 1, per pass: 4.00 instructions, 4.001 cycles; back-end stalls 74.99% of the cycles; issue 24.89%, waiting on results 74.65%; COMPUTE / waiting on results
+      compute, run 2, per pass: 4.00 instructions, 4.001 cycles; back-end stalls 74.98% of the cycles; issue 24.89%, waiting on results 74.65%; COMPUTE / waiting on results
+      compute, run 3, per pass: 4.00 instructions, 4.001 cycles; back-end stalls 74.98% of the cycles; issue 24.87%, waiting on results 74.58%; COMPUTE / waiting on results
+      compute, run 4, per pass: 4.00 instructions, 4.001 cycles; back-end stalls 74.99% of the cycles; issue 24.89%, waiting on results 74.66%; COMPUTE / waiting on results
+      compute, run 5, per pass: 4.00 instructions, 4.001 cycles; back-end stalls 74.99% of the cycles; issue 24.90%, waiting on results 74.69%; COMPUTE / waiting on results
+      compute-4, run 1, per pass: 6.00 instructions, 4.000 cycles; back-end stalls 50.00% of the cycles; issue 49.95%, waiting on results 49.93%; COMPUTE / waiting on results + issue
+      compute-4, run 2, per pass: 6.00 instructions, 4.000 cycles; back-end stalls 50.00% of the cycles; issue 49.94%, waiting on results 49.92%; COMPUTE / waiting on results + issue
+      compute-4, run 3, per pass: 6.00 instructions, 4.000 cycles; back-end stalls 50.00% of the cycles; issue 49.94%, waiting on results 49.93%; COMPUTE / waiting on results + issue
+      compute-4, run 4, per pass: 6.00 instructions, 4.001 cycles; back-end stalls 50.00% of the cycles; issue 49.83%, waiting on results 49.81%; COMPUTE / waiting on results + issue
+      compute-4, run 5, per pass: 6.00 instructions, 4.000 cycles; back-end stalls 50.00% of the cycles; issue 49.94%, waiting on results 49.93%; COMPUTE / waiting on results + issue
+PASS  4 chains take the same cycles as 2 (within 5%): not limited by issue 4.000 and 4.001 cycles per pass (medians)
+
+-- repeatability over 5 runs --
+PASS  compute: every category within 3 points of running time        largest: compute 0.07
+PASS  compute: running time within 2%                                66.86..66.91 ms (0.07%)
+      compute waited 0.10 / 0.12 / 0.15 / 0.12 / 0.11 ms (no limit: decided by the operating system)
+PASS  rand-mem: every category within 3 points of running time       largest: memory 0.81
+PASS  rand-mem: running time within 2%                               124.02..124.27 ms (0.20%)
+      rand-mem waited 0.04 / 0.07 / 0.04 / 0.04 / 0.11 ms (no limit: decided by the operating system)
+PASS  seq-mem: every category within 3 points of running time        largest: memory 0.11
+PASS  seq-mem: running time within 2%                                97.54..97.69 ms (0.15%)
+      seq-mem waited 0.32 / 0.32 / 0.28 / 0.29 / 0.23 ms (no limit: decided by the operating system)
+PASS  sleeper: every category within 3 points of wall time           largest: waiting 0.1
+PASS  shared1: every category within 3 points of wall time           largest: compute 0.7
+PASS  shared2: every category within 3 points of wall time           largest: waiting 1.5
+PASS  shared3: every category within 3 points of wall time           largest: compute 2.1
+PASS  checkpoint compute: every category within 3 points of wall time largest: compute 0.7
+PASS  checkpoint lookup: every category within 3 points of wall time largest: memory 1.2
+PASS  checkpoint init: every category within 5 points of wall time   largest: compute 1.5
+PASS  the categories add up to 100% (+-1) in every row               100.0..100.0%
+
+RESULT: PASS   (42 passed, 0 failed, 0 skipped)

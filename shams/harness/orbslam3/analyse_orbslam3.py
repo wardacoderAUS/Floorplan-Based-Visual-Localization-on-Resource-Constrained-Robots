@@ -90,6 +90,9 @@ def label_of(r):
         (a, an), (b, bn) = SUBS.get(name, ((None, ""), (None, "")))
         if name == "WAITING" and (r.get("device_pct") or 0) > 0:
             a, an, b, bn = "device_pct", "device", "preempted_pct", "preempted"
+        if name == "UNEXPLAINED" and (r.get("fe_no_cause_pct") or 0) > 0:
+            r = dict(r, other_=r["unexplained_pct"] - r["fe_no_cause_pct"])
+            a, an, b, bn = "fe_no_cause_pct", "front-end stalls", "other_", "other"
         x, y = (r.get(k) if isinstance(r.get(k), float) else None for k in (a, b))
         if name == "UNEXPLAINED" and not isinstance(r.get("cycles"), float):
             name = "RUNNING (no counters)"
@@ -98,12 +101,29 @@ def label_of(r):
             name += " / " + (an if both or y is None or (x is not None and x > y) else bn) + (" + " + bn if both else "")
         parts.append(name)
     text = " and ".join(parts)
-    m, lo, hi, c = (r.get(k) for k in ("memory_pct", "memory_lo_pct", "memory_hi_pct", "compute_pct"))
-    if all(isinstance(v, float) for v in (m, lo, hi, c, r.get("results_pct"))):
+    names = [k for k, _ in named]
+    share = {k: r[k] for k in CATS if isinstance(r.get(k), float)}
+    left = r.get("fe_no_cause_pct")
+    left = left if isinstance(left, float) else 0
+    m, lo, hi = (r.get(k) for k in ("memory_pct", "memory_lo_pct", "memory_hi_pct"))
+    if all(isinstance(v, float) for v in (m, lo, hi, r.get("results_pct"))):
+        be = r.get("backend_stall_pct")            # MEMORY takes back-end stalls first, then front-end stalls
+        be = be if isinstance(be, float) else r["results_pct"] + m
+        free = left + max(m - be, 0)
         for end in (lo, hi):                       # at either end of the range, is the largest one named?
-            at = dict({k: r[k] for k in CATS if isinstance(r.get(k), float)}, memory_pct=end, compute_pct=c + m - end)
-            if max(at, key=at.get) not in [k for k, _ in named]:
-                return text + " (uncertain)"
+            at = dict(share, memory_pct=end, compute_pct=(r.get("issue_pct") or 0) + max(be - end, 0))
+            if "unexplained_pct" in at:
+                at["unexplained_pct"] += free - max(end - be, 0) - left
+            if max(at, key=at.get) not in names:
+                text += " (uncertain)"
+                break
+    if left > 0 and "unexplained_pct" not in names:
+        for to in ("frontend_pct", "compute_pct"):  # and if the front-end stalls without a cause belonged there?
+            at = dict(share, unexplained_pct=share.get("unexplained_pct", 0) - left)
+            at[to] = share.get(to, 0) + left
+            if max(at, key=at.get) not in names:
+                text += " (depends on front-end stalls)"
+                break
     return text
 
 
@@ -298,6 +318,12 @@ def hidden_share(r):
     return f"{100 * hid / tot:.0f}%" if isinstance(tot, float) and isinstance(hid, float) and tot > 0 else "n/m"
 
 
+def fe_stalls(r):
+    """all front-end stalls that were counted (% of the time the section ran its own code), and those without a cause (% of its time)"""
+    s, c = r.get("stall-frontend"), r.get("cycles")
+    return f"{100 * s / c:.1f} / {f(r.get('fe_no_cause_pct'))}" if isinstance(s, float) and isinstance(c, float) and c > 0 else "n/m"
+
+
 def why(r):
     """one-line reason for a bottleneck, from its categories"""
     named = causes(r)
@@ -308,6 +334,8 @@ def why(r):
     if "MEMORY" in names or (r.get("memory_pct") or 0) >= 15:
         text += (f"; memory between {mem_range(r)}%, {off_chip(r)} of it off-chip, "
                  f"at least {hidden_share(r)} of the misses' latency hidden")
+    if (r.get("fe_no_cause_pct") or 0) >= 5:
+        text += f"; front-end stalls without a counted cause {f(r['fe_no_cause_pct'], 0)}%"
     if (r.get("frontend_pct") or 0) >= 10 and "FRONT-END" not in names:
         text += f"; front end {f(r.get('frontend_pct'), 0)}%"
     return text
@@ -337,15 +365,15 @@ def section_tables(cps):
         secs += sorted(s for (t, s) in cps if t == th and s not in secs)
         out += [f"\n**{th}**\n",
                 "| Section | calls | ms / call | total (s) | " + " | ".join(CAT_NAMES) +
-                " | memory range | off-chip | hidden | label |",
-                "|---|" + "---:|" * 12 + "---|"]
+                " | memory range | off-chip | hidden | front-end stalls: counted / no cause | label |",
+                "|---|" + "---:|" * 13 + "---|"]
         for s in secs:
             m, lo, hi = median_rows(cps[(th, s)])
             rows[(th, s)] = (m, lo, hi)
             name = ("&nbsp;&nbsp;" * depth(s)) + s
             out.append(f"| {name} | {m['runs']:.0f} | {f(m['time_ms'], 2)} | {m['total_ms'] / 1e3:.2f} | "
                        + " | ".join(f(m.get(c)) for c in CATS)
-                       + f" | {mem_range(m)} | {off_chip(m)} | {hidden_share(m)} | {m['label']} |")
+                       + f" | {mem_range(m)} | {off_chip(m)} | {hidden_share(m)} | {fe_stalls(m)} | {m['label']} |")
         leaves = [s for s in secs if s not in CONTAINERS]
         if leaves:
             b = max(leaves, key=lambda s: rows[(th, s)][0]["total_ms"])
@@ -363,7 +391,7 @@ def detail_table(folder):
             ("mispredicts", 1000), ("data-walks", 1000), ("L1I-misses", 1000), ("instr-walks", 1000)]
     out = ["\n### Instruction mix and front end (detail passes: one run per group of counters)",
            "Loads to branches: % of instructions. The next four: events per 1000 instructions. "
-           "Fetch and mispredicts: % of the section's time (estimates).\n",
+           "Fetch and mispredicts: the most they can cost, % of the section's time.\n",
            "| Section | " + " | ".join(c for c, _ in cols) + " | fetch | mispredict time |", "|---|" + "---:|" * (len(cols) + 2)]
     for th in THREADS:
         for sec in [x for x in ORDER.get(th, []) if (th, x) in data]:
@@ -496,7 +524,7 @@ def analyse(exp, dataset=None):
 
     # summary.csv: median, min, max of the main fields
     fields = ["time_ms", "runs", "total_ms"] + CATS + ["issue_pct", "results_pct", "onchip_pct", "offchip_pct",
-              "memory_lo_pct", "memory_hi_pct", "faults_pct", "preempted_pct", "blocked_pct",
+              "memory_lo_pct", "memory_hi_pct", "backend_stall_pct", "fe_no_cause_pct", "faults_pct", "preempted_pct", "blocked_pct",
               "mem_alone_ms", "mem_exposed_ms", "mem_hidden_ms"]
     with open(os.path.join(exp, "summary.csv"), "w", newline="") as fh:
         w = csv.writer(fh)

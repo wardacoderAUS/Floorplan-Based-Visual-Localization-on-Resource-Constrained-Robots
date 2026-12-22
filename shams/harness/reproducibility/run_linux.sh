@@ -13,7 +13,8 @@
 #     2-test-program/     the test program (workload.c) run unchanged under pmurun
 #     3-checkpoints/      checkpoints_example.c: parts of one program measured separately
 # Everything is kept, so that tries can be compared later. Every part runs <runs> times (default 5): output.txt, run<i>.csv, sweep<i>.csv (the raw calibration). The other groups of counters
-# (instruction mix, mispredicts ...) are then counted in one extra run each: detail.txt, pass<p>.csv.
+# (instruction mix, mispredicts, instruction-cache misses ...) are counted before that, in one extra run each: detail.txt,
+# pass<p>.csv. The runs then use the front-end events of those passes (PMU_CAUSES).
 # OUT=<folder> chooses another output folder.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -48,12 +49,14 @@ part() {                       # part <folder> <command...>
   local dir="$OUT/$1"; shift; mkdir -p "$dir"
   for i in $(seq 1 "$RUNS"); do
     echo "########## run $i of $RUNS ##########"
-    PMU_CSV="$dir/run$i.csv" PMU_SWEEP="$dir/sweep$i.csv" "$@"
+    PMU_CAUSES="$CAUSES" PMU_CSV="$dir/run$i.csv" PMU_SWEEP="$dir/sweep$i.csv" "$@"
   done 2>&1 | tee "$dir/output.txt"
 }
+CAUSES=
 detail() {                     # detail <folder> <command...>: one run per further group of counters
-  local dir="$OUT/$1" n; shift
-  n=$(sed -n 's/^pass: *[0-9]* of \([0-9]*\).*/\1/p' "$dir/output.txt" | head -1)
+  local dir="$OUT/$1" n; shift; mkdir -p "$dir"; CAUSES=
+  n=$(sed -n 's/^pass: *[0-9]* of \([0-9]*\).*/\1/p' "$OUT/1-board-only/output.txt" | head -1)
+  for p in $(seq 2 "${n:-1}"); do CAUSES="${CAUSES:+$CAUSES:}$dir/pass$p.csv"; done
   for p in $(seq 2 "${n:-1}"); do
     echo "########## counters: pass $p of $n ##########"
     PMU_PASS=$p PMU_CSV="$dir/pass$p.csv" PMU_SWEEP="$dir/sweep-pass$p.csv" "$@"
@@ -62,8 +65,8 @@ detail() {                     # detail <folder> <command...>: one run per furth
 }
 cd "$OUT"                      # short program names in the output
 part 1-board-only   ./pmurun
-part 2-test-program ./pmurun ./workload;  detail 2-test-program ./pmurun ./workload
-part 3-checkpoints  ./checkpoints;        detail 3-checkpoints  ./checkpoints
+detail 2-test-program ./pmurun ./workload;  part 2-test-program ./pmurun ./workload
+detail 3-checkpoints  ./checkpoints;        part 3-checkpoints  ./checkpoints
 
 conditions_after >> "$OUT/system.txt" 2>&1
 keep_code "$OUT"

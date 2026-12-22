@@ -194,18 +194,23 @@ static void chase(const uint32_t *p, long n) {
 In run mode the harness starts the program under \code{ptrace}. The child requests tracing, stops itself and executes the program; the harness asks to be notified of every new thread (\code{PTRACE\_O\_TRACECLONE}), of the program start, and of every thread exit. Linux stops each new thread before its first instruction; the harness then opens that thread's counters and a software task clock, and lets it run. When a thread is about to exit, the harness reads its counters, its running time, its time spent ready but waiting, and its forced and voluntary context-switch counts. Signals sent to the program are forwarded unchanged. Tracing costs a stop per thread creation and exit, not per instruction. On the ESP32-P4, \code{pmu\_profile} reads every FreeRTOS task's running time before and after the call instead.
 
 \subsection{Attribution}\label{sec:attr}
-Every moment of a thread's lifetime receives exactly one category, by asking in order: is the thread off the core (WAITING)? is the operating system working for it (SYSTEM)? are instructions being issued (COMPUTE)? has the next instruction not arrived (FRONT-END)? is it waiting for data (MEMORY) or for an earlier result or a busy unit (COMPUTE)? If the board cannot tell, the time is UNEXPLAINED. The pipeline questions are those of Top-Down analysis~\cite{topdown}; its back-end part is divided into memory and waiting on results, and the time outside the program's own code is added.
+Every moment of a thread's lifetime receives exactly one category, by asking in order: is the thread off the core (WAITING)? is the operating system working for it (SYSTEM)? are instructions being issued (COMPUTE)? has the next instruction not arrived, for a reason that was counted (FRONT-END)? is it waiting for data (MEMORY) or for an earlier result or a busy unit (COMPUTE)? If the board cannot tell, the time is UNEXPLAINED. The pipeline questions are those of Top-Down analysis~\cite{topdown}; its back-end part is divided into memory and waiting on results, and the time outside the program's own code is added.
 
 \paragraph{Cores that count stalls.} With $C$ cycles,
 \begin{equation}
-C_{issue} = C - F - B, \qquad C_{mem} + C_{results} = B .
+C_{issue} = C - F - B, \qquad C_{mem} + C_{results} + Q = B + Q_0 .
 \end{equation}
+$F$ is a symptom, not a cause: while the core waits for memory anyway, a gap in the instruction supply costs nothing. The front end is therefore charged only what counted events can cost, with $r$ events per instruction and price $p$ each,
+\begin{equation}
+C_{fe} = \min\big(F,\; I\textstyle\sum_e r_e\,p_e\big), \qquad Q_0 = F - C_{fe},
+\end{equation}
+for mispredicts, instruction-cache misses and instruction page walks. These events are counted in further runs of the same program, which are made first. $Q_0$ may hide a wait for memory; what memory does not take of it, $Q$, is shown as front-end stalls without a counted cause.
 Misses are named by where the data came from. What missed level $k{+}1$ is part of what missed level $k$, so the counts are made to nest, $M'_{k+1}=\min(M_{k+1},M'_k)$, and $n_k=M'_k-M'_{k+1}$ accesses were served from place $k$. Lines counted only at the last level, $X=M_3-M'_3$, were fetched ahead by the prefetcher. The memory cycles lie between
 \begin{align}
-C_{lo} &= \min\Big(\textstyle\sum_k n_k\,o_k,\; B\Big), \\
-C_{hi} &= \min\Big(\textstyle\sum_k n_k\,a_k + X\,o_3,\; B\Big).
+C_{lo} &= \min\Big(\textstyle\sum_k n_k\,o_k,\; B+Q_0\Big), \\
+C_{hi} &= \min\Big(\textstyle\sum_k n_k\,a_k + X\,o_3,\; B+Q_0\Big).
 \end{align}
-The middle of the range is reported, always together with the range, and $C_{results}=B-C_{mem}$. If a category that the label does not name would be the largest at one of the two ends, the label is marked as uncertain. Where the core counts memory stalls separately, $C_{mem}=B_{mem}$ and no range is needed.
+The middle of the range is reported, always together with the range, and $C_{results}=\max(B-C_{mem},0)$. If a category that the label does not name would be the largest at one of the two ends, the label is marked as uncertain. Where the core counts memory stalls separately, $C_{mem}=B_{mem}$ and no range is needed.
 
 \paragraph{Cores without stall counters.} On the Cortex-A57 and the ESP32-P4, $C_{issue}=I/IPC_{peak}$. The remaining cycles are shared between memory (the range above, bounded by what is left), waiting on results ($w_{fp}(FP+SIMD)$) and the front end (mispredicts and instruction misses at their prices). If these demands exceed the remainder, each keeps its proportion; if they fall short, the difference is UNEXPLAINED. All of these values are estimates.
 
@@ -228,7 +233,7 @@ MEMORY & on-chip (caches); off-chip (main memory); with a range \\ \hline
 FRONT-END & instruction fetch; mispredicts \\ \hline
 SYSTEM & page faults; other (system calls, interrupts) \\ \hline
 WAITING & preempted; blocked (sleep, I/O, locks); device (accelerator, DMA) \\ \hline
-UNEXPLAINED & running time the counters cannot attribute \\ \hline
+UNEXPLAINED & front-end stalls without a counted cause; other \\ \hline
 \end{tabularx}
 \end{table}
 
@@ -288,7 +293,7 @@ Table~\ref{tab:detail} shows the detail available on each target.
 \textbf{Category} & \textbf{Pi 5} & \textbf{Jetson Nano} & \textbf{ESP32-P4} & \textbf{GAP9} \\ \hline
 COMPUTE & issue meas., results est. & est. & est. & issue est., load waits meas. \\ \hline
 MEMORY & est., range & est., range & est. & n/m \\ \hline
-FRONT-END & meas. & mispred., est. & fetch, est. & fetch, meas. \\ \hline
+FRONT-END & est. & mispred., est. & fetch, est. & fetch, meas. \\ \hline
 SYSTEM & meas. & meas. & n/m & n/m \\ \hline
 WAITING & meas. & meas. & meas. per task$^{\dagger}$ & meas. \\ \hline
 \multicolumn{5}{|p{0.93\columnwidth}|}{meas.: measured; est.: estimate; n/m: not measured. From the event lists of each core; to be confirmed by the acceptance test. $^{\dagger}$\,Counters are per core.} \\ \hline
@@ -364,10 +369,10 @@ static void sleeper(void) {
 
 \paragraph{\code{sleeper}, \code{shared1..3} and main.} The sleeper and the main thread spend most of their lives not running by their own choice, and should be labelled WAITING\,/\,blocked with mostly voluntary switches. The three shared threads run the same arithmetic as \code{compute} but are pinned to one core, so the scheduler must divide it among them: each should be WAITING\,/\,preempted about two thirds of the time, with many forced switches, while its running part still shows the COMPUTE signature of \code{compute}. Comparing \code{compute} with \code{shared1} isolates the effect of sharing a core.
 
-A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, among them random branches for the front end, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around the first use of a new 64\,MB table (expected: SYSTEM\,/\,page faults), an arithmetic phase and a lookup called thirty times.
+A second test, \code{demo.c}, exercises the checkpoints with sections whose answer is known, among them random branches for the front end, per-thread section tables and the per-section list of the threads that used the core. A third, \code{checkpoints\_example.c}, places checkpoints in an ordinary program around the first use of a new 64\,MB table (expected: SYSTEM\,/\,page faults), an arithmetic phase and a lookup called thirty times. A fourth, \code{fetch\_case.c}, calls 4096 small functions spread over 256\,KB of code and must be FRONT-END\,/\,instruction fetch.
 
 \subsection{Acceptance test}
-Before any experiment on a board, a script runs these programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label, with no second cause beside it, in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs, as shares of the running time for the threads that should run all the time, whose running time must also agree within 2\%, and of the wall time for the others. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
+Before any experiment on a board, a script runs these programs several times on it and compares the results with the known answers: no negative, wrapped or scaled count; prices found, increasing with distance and stable within 10\%; the expected label, with no second cause beside it, in every run; the misses of \code{rand-mem} within 2\% of its 8 million reads; every category within 3 percentage points over five runs, as shares of the running time for the threads that should run all the time, whose running time must also agree within 2\%, and of the wall time for the others. Two of the programs are also built with their loops at other positions in memory: if the time is the same, the explanation must be the same. It prints PASS or FAIL per line. Results of a board are used only after it has passed.
 
 
 \section{Preliminary test}\label{sec:prelim}
@@ -579,7 +584,7 @@ Peak IPC 2.9 or 3.1 & compiler options (m) & loops in assembly \\ \hline
 Two of our expectations were also wrong. The section that fills a new table spent about 60\% of its time in the operating system, which provides every page on first use; and \code{seq-mem} is limited mostly by issue, with only 19\% back-end stalls, because the prefetcher brings the data early. A single random read costs about 270 cycles, but \code{rand-mem} spends 37 cycles per read: about seven misses overlap. This is why one price per miss cannot give the memory time, and why the corrected method reports a range.
 
 \subsection{Open question}
-ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes at every start; the front-end counters of the corrected version and runs without address randomisation will test this.
+ORB extraction ran at one of two speeds, fixed for a whole run: 14.5\,ms per frame in three runs and 12.4\,ms in two, with the same instructions, misses and mispredicts, but 34.5 against 29.3 million cycles and slightly fewer back-end stalls. The extra cycles are therefore not back-end stalls. We suspect the placement of code and data in memory, which changes by whole pages at every start; the front-end events, the recorded addresses of the code, and runs without address randomisation will test this.
 
 \subsection{State of the corrected version}\label{sec:state}
 The corrected method, described in this report, reproduces the expected labels when it is given the counts recorded in the first try. The Linux counter code was run on emulated Cortex-A57 and Cortex-A76 systems with kernels 4.9 and 6.12, which provide cycles and instructions only.
@@ -588,7 +593,9 @@ On the Raspberry Pi~5 the first acceptance run passed 32 of 33 checks. The remai
 
 The second run passed 35 of 36 checks. With all four chains, \code{compute} was labelled issue instead of waiting on results. Table~\ref{tab:tie} shows why: the core was stalled in exactly half of the cycles. The fourth chain added an instruction to each pass but no time, so the wait for the previous result still sets the pace. The counts were right, but a tie decided the label. The border was not moved. \code{compute} now has two chains, and labels name both causes when they are close. Two chains were then measured: the core was stalled in 75.0\% of the cycles, and the label was the expected one. We had predicted 62.5\% from a straight line through the values for three and four chains, which was wrong; the stalled cycles do not follow from the number of instructions alone.
 
-The third run passed 38 of 39 checks. In one of five runs the operating system took the core away from \code{seq-mem} for 4.7\,ms, so its waiting share differed by 4.4 points. Its running time did not change, and the shares of its running time differed by 0.11 points: the harness had reported a real event, and the check had blamed it for the scheduler. For threads that should run all the time, the limit of 3 points now applies to shares of the running time, and the running time itself must agree within 2\%. Because this check was changed after it had failed, the test itself is tested: faults put into the saved runs must fail the right line. The acceptance test has to be repeated on the board, so no corrected results are given.
+The third run passed 38 of 39 checks. In one of five runs the operating system took the core away from \code{seq-mem} for 4.7\,ms, so its waiting share differed by 4.4 points. Its running time did not change, and the shares of its running time differed by 0.11 points: the harness had reported a real event, and the check had blamed it for the scheduler. For threads that should run all the time, the limit of 3 points now applies to shares of the running time, and the running time itself must agree within 2\%. Because this check was changed after it had failed, the test itself is tested: faults put into the saved runs must fail the right line.
+
+The fourth run passed all 42 checks, and the fifth, with the same code, failed one. The memory share of \code{lookup} was 67.6\% in one run and 78\% in the others, in the same time. In the first run it had been 91\%. The same source built with aligned loops showed the reason: when the last instruction of the loop lies in the next 32-byte block, about 14\% of the cycles are counted as front-end stalls instead of back-end stalls, and the time does not change. The misses alone, at their lowest price, need at least 90\% of the cycles in all 85 saved runs. The method had taken a symptom for a cause, and Section~\ref{sec:attr} describes the correction. Applied to the same counts, it gives 90 to 92\% in every run. Because the correction was made after these runs had been seen, only new measurements can confirm it. The harness is not yet confirmed on this board, so no corrected results are given.
 
 \begin{table}[t]
 \centering\footnotesize

@@ -1,0 +1,10 @@
+thread,section,runs,time_ms,compute_pct,memory_pct,frontend_pct,system_pct,waiting_pct,unexplained_pct,issue_pct,results_pct,onchip_pct,offchip_pct,memory_lo_pct,memory_hi_pct,fetch_pct,mispredict_pct,faults_pct,system_other_pct,preempted_pct,blocked_pct,device_pct,mem_alone_ms,mem_exposed_ms,mem_hidden_ms,label,pass,scaled,lost,backwards,page_faults,cycles,instructions,L1D-misses,L2-misses,L3-misses,stall-backend,stall-memory,stall-frontend,stall-dependency,active-cycles,mispredicts,fp-ops,simd-ops,data-walks,loads,stores,int-ops,branches,L1I-misses,L2I-misses,instr-walks
+workload,whole-program,1,221.2802,,,0.04,5.48,91.75,,,,,,,,,,4.69,0.78,4.42,87.33,,,,,(detail pass),4,0,0,0,4157,14717014,29466291,,,,,,231503,,,,,,,,,,,4713,,98
+compute,whole-program,1,66.9647,,,0.02,0.24,0.13,,,,,,,,,,0.02,0.22,0.00,0.13,,,,,(detail pass),4,0,0,0,5,160047046,160002481,,,,,,37916,,,,,,,,,,,564,,30
+rand-mem,whole-program,1,124.2887,,,0.00,0.28,0.03,,,,,,,,,,0.00,0.28,0.01,0.02,,,,,(detail pass),4,0,0,0,0,297232776,64001176,,,,,,9888,,,,,,,,,,,429,,28
+seq-mem,whole-program,1,97.8642,,,0.01,0.23,0.34,,,,,,,,,,0.00,0.23,0.26,0.08,,,,,(detail pass),4,0,0,0,0,233421684,536872099,,,,,,19227,,,,,,,,,,,428,,22
+sleeper,whole-program,1,112.8166,,,0.02,0.41,99.57,,,,,,,,,,0.00,0.40,8.62,90.94,,,,,(detail pass),4,0,0,0,2,70185,7629,,,,,,55420,,,,,,,,,,,1044,,30
+shared1,whole-program,1,191.6264,,,0.00,0.09,65.10,,,,,,,,,,0.00,0.09,65.09,0.01,,,,,(detail pass),4,0,0,0,0,160013198,160001918,,,,,,7086,,,,,,,,,,,375,,10
+shared2,whole-program,1,195.2021,,,0.00,0.10,65.73,,,,,,,,,,0.00,0.10,65.71,0.01,,,,,(detail pass),4,0,0,0,0,160005853,160001199,,,,,,2996,,,,,,,,,,,190,,4
+shared3,whole-program,1,193.2752,,,0.00,0.09,65.40,,,,,,,,,,0.00,0.09,65.40,0.00,,,,,(detail pass),4,0,0,0,0,160017994,160001199,,,,,,15238,,,,,,,,,,,353,,10
+ALL,whole-program,1,1203.3181,,,0.01,1.15,57.78,,,,,,,,,,0.86,0.29,33.17,24.60,,,,,(detail pass),4,0,0,0,4164,1185525750,1270353992,,,,,,379274,,,,,,,,,,,8096,,232

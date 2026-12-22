@@ -1,0 +1,54 @@
+counters: cycles + 6 at a time; working: instructions L1D-misses L2-misses L3-misses stall-backend stall-frontend mispredicts fp-ops simd-ops data-walks loads stores int-ops branches L1I-misses instr-walks
+rejected: stall-memory (0% busy, 0% on chase)
+pass:     1 of 4, counting: L1D-misses L2-misses L3-misses stall-backend stall-frontend instructions
+prices:   clock 2.399 GHz | peak 3.33 instructions/cycle | fp result +3.7 cycles | mispredict +20.8 | page walk +17.6 | page fault 2.81 us
+levels:   2nd level +7.8 alone, +0.3 overlapped | 3rd level +34.1 alone, +9.6 overlapped | main memory +268.3 alone, +27.7 overlapped (cycles)
+scope:    counters count each thread separately: measured per thread | L1 private | L2 private | L3 cache shared by 4 cores
+memory:   | T0 RAM 4KB=1.7ns RAM 8KB=1.7ns RAM 16KB=1.7ns RAM 32KB=1.7ns RAM 64KB=1.7ns | T1 RAM 128KB=4.9ns RAM 256KB=4.8ns | T2 RAM 512KB=8.9ns | T3 RAM 1024KB=14.8ns | T4 RAM 2048KB=24.6ns | T5 RAM 4096KB=65.6ns | T6 RAM 8192KB=88.7ns RAM 16384KB=100.6ns RAM 32768KB=106.2ns RAM 65536KB=113.6ns
+
+expected: init=SYSTEM/page faults  compute=COMPUTE/waiting on results  lookup=MEMORY/off-chip (30 runs)
+
+=== thread: main (average per run of each section) ===
+section          runs
+init                1
+compute             1
+lookup             30
+
+-- what the code did (n/m = not counted in this pass) --
+section           Minstr   IPC |   loads  stores     int      fp    simd  branch |  L1D/kI   L2/kI   L3/kI | misp/kI dwlk/kI  L1I/kI iwlk/kI
+init               33.56  1.86 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.01    0.00 |     n/m     n/m     n/m     n/m
+compute            15.00  1.14 |     n/m     n/m     n/m     n/m     n/m     n/m |    0.00    0.00    0.00 |     n/m     n/m     n/m     n/m
+lookup              0.12  0.20 |     n/m     n/m     n/m     n/m     n/m     n/m |  166.29  167.52  161.62 |     n/m     n/m     n/m     n/m
+(ops: % of instructions; the rest: events per 1000 instructions)
+
+-- where the time went: CATEGORIES (same on every board; share of wall time) --
+section           time ms | COMPUTE~  MEMORY~ FRONT-END  SYSTEM WAITING  UNEXPL. | label
+init                16.69 |   44.8%     0.0%     0.1%     55.1%    0.0%    0.0%  | SYSTEM / page faults
+compute              5.48 |   99.8%     0.0%     0.0%      0.2%    0.0%    0.0%  | COMPUTE / waiting on results
+lookup               0.25 |    6.1%    78.0%    13.8%      1.9%    0.3%    0.0%  | MEMORY / off-chip
+(~ estimate; no mark: measured; n/m: not measured, so its time is inside another column)
+
+-- sub-categories (the detail this board can give; share of wall time) --
+section        |   issue results~ | on-chip~ off-chip~    memory range |  fetch~ mispr.~ | faults~  other~ | preempt blocked  device
+init           |   25.4%   19.4% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |   55.1%    0.0% |    0.0%    0.0%     n/m
+compute        |   39.9%   59.8% |    0.0%     0.0%       0.0..0.0% |     n/m     n/m |    0.0%    0.2% |    0.0%    0.0%     n/m
+lookup         |    6.1%    0.0% |    0.3%    77.7%     78.0..78.0% |     n/m     n/m |    0.0%    1.9% |    0.0%    0.3%     n/m
+(results: waiting for an earlier result or a busy unit; range: least and most the misses can cost)
+(shared caches: each thread's own misses are counted, but the extra misses it suffers because other
+ threads share the cache cannot be separated: that part is an estimate)
+
+-- delays (ms): memory alone = every miss at its full latency; hidden = the part that certainly
+   cost nothing, because misses overlapped each other or other work --
+section        |  mem alone   exposed~   hidden>= |  preempted    blocked | forced-sw volunt-sw    faults
+init           |      0.007      0.004      0.000 |      0.000      0.001 |       n/m       n/m      4097
+compute        |      0.001      0.000      0.000 |      0.000      0.000 |       n/m       n/m         0
+lookup         |      2.182      0.199      1.983 |      0.000      0.001 |       n/m       n/m         0
+
+quality:  32 windows | scaled 0 | lost 0 | backwards 0 | clock -0.1% since the start
+
+-- who used the core during each section (share of wall time; others = other programs and the OS) --
+init           | main 100% |
+compute        | main 100% |
+lookup         | main 102% |
+
+saved /home/shams/acceptance-4/checkpoints5.csv

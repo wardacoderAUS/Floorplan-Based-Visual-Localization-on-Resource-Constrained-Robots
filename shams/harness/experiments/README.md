@@ -8,7 +8,7 @@ every number in a README or in the report can be traced to a raw file here.
 | Folder | Board | Counters | What was run | Status |
 |---|---|---|---|---|
 | [`laptop/`](laptop/) | MacBook Air, Linux in Docker | none | test program: finding threads, running / preempted / blocked, memory latencies | done |
-| [`raspberry-pi-5/`](raspberry-pi-5/) | Raspberry Pi 5 (Cortex-A76) | cycles + 6 | test programs, ORB-SLAM3 | acceptance test: three runs, each failed by one line; experiments wait until it passes; the first try is complete in [`archived/harness-first-try/`](../../archived/harness-first-try/) |
+| [`raspberry-pi-5/`](raspberry-pi-5/) | Raspberry Pi 5 (Cortex-A76) | cycles + 6 | test programs, ORB-SLAM3 | acceptance test: passed once, failed when repeated; experiments wait until it is confirmed; the first try is complete in [`archived/harness-first-try/`](../../archived/harness-first-try/) |
 | `jetson-nano/` | Jetson Nano (Cortex-A57) | cycles + 6, no stall counters | test programs, ORB-SLAM3 | planned |
 | `esp32-p4/` | ESP32-P4 | cycles, instructions, cache line fills | test programs | planned |
 | `gap9/` | GAP9 | cycles + 1 | test programs | planned |
@@ -55,7 +55,8 @@ further groups of counters (instruction mix, front end).
 |---|---|
 | `acceptance.txt` | PASS / FAIL per line |
 | `workload<i>`, `checkpoints<i>`, `border<i>`, `demo1`, `board-O3-<i>` | output (`.txt`), one row per thread or section (`.csv`), raw calibration (`-sweep.csv`) of each run |
-| `workload-pass<p>`, `border-pass<p>` | the same for the further groups of counters |
+| `workload-pass<p>`, `border-pass<p>`, ... | the same for the further groups of counters |
+| `fetch<i>`, `aligned-workload<i>`, `aligned-checkpoints<i>` | instruction-cache misses; the build with aligned loops (from the sixth run on) |
 | `system.txt`, `code-used.txt` | the machine and the code (not saved by the first three runs) |
 
 ## Adding a result

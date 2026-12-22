@@ -125,7 +125,7 @@ passes, opens the pass asked for with `PMU_PASS`, and prints the board.
   time). `section()` finds the name in that thread's list or adds it. `sec_begin` stores a photo; `sec_end` takes a second,
   and adds the difference to the section's total. For `main`, `core_read` is outside both photos. `pmu_checkpoint` =
   `sec_end` of the open section + `sec_begin` of the new one. Sections are per thread, so no locking is needed.
-- **`PMU_OFF`, `PMU_WHO`, `PMU_PASS`** (Linux) are read once in `pmu_init`.
+- **`PMU_OFF`, `PMU_WHO`, `PMU_PASS`, `PMU_CAUSES`** (Linux) are read once in `pmu_init`.
 - **`pmu_profile(name, fn)`**: one section around `fn()`. On a board that counts one event at a time it runs `fn` once per
   pass and joins the counts.
 
@@ -133,9 +133,10 @@ passes, opens the pass asked for with `PMU_PASS`, and prints the board.
 
 | Function | What it does |
 |---|---|
-| `explain(c)` | In cycles: front end; the memory range; then either the measured stalls are divided (`SBE` branch) or the demands share what issue leaves (other branch). Anything it cannot know stays `NM`. |
+| `explain(c, cost)` | In cycles: front end, limited by what the counted events can cost (`cost`); the memory range, below the back-end stalls plus the front-end stalls without a cause; then either the measured stalls are divided (`SBE` branch) or the demands share what issue leaves (other branch). Anything it cannot know stays `NM`. |
 | `split_time(row)` | Shares of the wall time: WAITING, SYSTEM, and the result of `explain` scaled to the time in the program's own code. Sections named `device:...` become WAITING / device. |
-| `label_of()` | Largest category and sub-category, and every other within `CLOSE` (6 points) of it, always in the same order; adds `(uncertain)` if, at either end of the memory range, a category that is not named would be the largest. `sub_name()` writes the sub-category. A detail pass gives `(detail pass)`. |
+| `causes_load()`, `causes_apply()` | With `PMU_CAUSES`: read the CSVs of the detail passes; give each row the front-end events per instruction of its thread and section. Library threads that inherited a name are kept apart from the named thread (`list_name()`). |
+| `label_of()` | Largest category and sub-category, and every other within `CLOSE` (6 points) of it, always in the same order; adds `(uncertain)` if, at either end of the memory range, a category that is not named would be the largest. Adds `(depends on front-end stalls)` if the stalls without a counted cause could change the largest one. `sub_name()` writes the sub-category. A detail pass gives `(detail pass)`. |
 | `print_board()`, `print_tables()`, `print_quality()` | The output. `print_quality` also times the busy loop again to see whether the clock has changed. |
 | `thread_rows()`, `report_thread()`, `pmu_report()` | Checkpoints: one row per section, then "who used the core" for `main`. |
 | `csv_header()`, `csv_row()` | The same numbers as CSV. |
@@ -176,6 +177,10 @@ core (ESP32-P4), or one after another (GAP9). `SCALE` reduces the work on microc
 
 One thread, `compute-4`: the arithmetic of `compute` with 4 chains instead of 2. No expected label. It shows that a share of the cycles is not
 always the limit of a program.
+
+## `fetch_case.c`: a real front-end cause
+
+Macros define 4096 functions `f1000` to `f1fff`, one per 64-byte line, and call them with the first digit changing fastest, so each call jumps 16 KB further. One thread, `fetch`.
 
 ## `mcu_main.c`
 
