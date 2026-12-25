@@ -31,8 +31,8 @@ the plan, where memory is the constraint. Same order as before: **memory first, 
 
 ## Step 1: Memory
 
-Memory needed = weights + the activations alive at the same time (both int8), from
-[`../../profile/frontend_profile.md`](../../profile/frontend_profile.md). The activation numbers
+Memory needed = weights + the activations alive at the same time (both int8), counted from
+each network's architecture. The activation numbers
 are for running each layer in one piece; GAP9's tiling tools (and careful code on the ESP32-P4)
 can run a layer in slices, which lowers this part.
 

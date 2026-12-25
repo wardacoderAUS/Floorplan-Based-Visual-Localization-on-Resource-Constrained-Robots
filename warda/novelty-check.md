@@ -1,0 +1,111 @@
+# Novelty check (Warda's part)
+
+This answers Dr. Hassan's request for a novelty check (meeting of 24 Nov 2026): how new is this
+work compared with what is already published, and what exactly is my contribution? The search
+was done on 25 Dec 2026 and covers 2021 to December 2026. It extends the first check of 29 Oct,
+which compared the thesis with the four papers in the plan only. Where things stand overall, and
+what comes next, is in [`plan.md`](plan.md).
+
+## Answer
+
+As far as this search found, **no published work runs a camera-only, learned-depth floorplan
+localization method (the F3Loc and UnLoc family) on embedded boards, or measures what
+compressing it costs in accuracy, memory and speed across single-board computers and
+microcontrollers.** That combination is the novelty. Each piece on its own has close prior
+work, so the contribution is the combination and the measurements, not one new technique.
+
+- **New, done:** F3Loc's released evaluation scripts run the single-image network with
+  BatchNorm in training mode. In evaluation mode the same weights reach R@1m 47.0 instead of
+  36.6, and 100-frame success 94.6 instead of 89.2. No published report of this was found, and
+  2026 papers still compare against 36.6 and 89.2.
+- **New, partly done:** the first accuracy measurements for compressing a floorplan
+  localization network (fp16, smaller inputs, int8), each with its cause.
+- **New, planned:** memory and latency on the Pi 5, Jetson Orin Nano, ESP32-P4 and GAP9, and
+  whether memory or computation limits each board, including the floorplan lookup table.
+- **Closest threat:** floorplan localization already runs fully on a GAP9 nano-drone, but
+  with time-of-flight range sensors, not a camera-only learned network (Müller et al.;
+  Zimmerman et al.).
+
+Nothing has been measured on a board yet, so the hardware part is still a plan.
+
+## Closest work in each area
+
+| Area | Closest prior work | What it does not cover | Gap this thesis fills |
+|---|---|---|---|
+| Learned floorplan localization | F3Loc [1], UnLoc [2], LASER [3], LaLaLoc [4], SemRayLoc [5], FreeLoc [6], CF²Loc [7], DisCo-FLoc [8], GALoc [9], Z-FLoc [10] | Timed on desktop GPUs or one CPU only; no embedded board, memory figures or compression | The same method family measured and compressed on four embedded boards |
+| Floorplan or map localization on a microcontroller | Müller et al. [12], Zimmerman et al. [13]: Monte Carlo localization fully on GAP9, 0.2–30 ms, map stored as 8-bit distances | Geometry from time-of-flight range sensors; semantic plans need annotation; no learned depth from the camera | Camera only, plain floorplan, learned wall-distance network on the microcontroller |
+| Tiny depth networks on microcontrollers | µPyD-Net on GAP9 [14]: 107k parameters, 48×48 input | General depth maps, not used for localization | A small network for floorplan rays, judged by localization accuracy |
+| Quantizing depth networks | QSCA [16], QuartDepth [17], SPA-Q [18]: 4-bit post-training quantization | Judged with depth metrics on GPU or a simulated ASIC; no localization, no microcontroller | int8 effects measured on R@1m and SR@1m, diagnosed per output |
+| Memory-bound or compute-bound | TinyML Hits the Memory Wall [19] (ten sub-watt devices incl. GAP9), MCUNetV2 [20], mobile SoCs [21] | Classification at 64×64; no ESP32-P4, Pi 5 or Jetson in the same study; no localization pipeline | Memory against compute for the whole pipeline, network plus floorplan lookup, microcontrollers and SoCs side by side |
+| Anytime or deadline-aware localization | Adaptive real-time particle filters [22], Anytime-Lidar [23], Anytime ROS 2 [24], coarse-to-fine search in SemRayLoc [5] and CF²Loc [7] | No deadline contract for floorplan localization; no per-board accuracy-against-deadline curve | Anytime floorplan localization with that curve on each board |
+| BatchNorm mode | Prediction-time BatchNorm is a known technique [25]; F3Loc's scripts call `.eval()` only on the fusion network | No report that F3Loc's single-image numbers use training-mode BatchNorm; DisCo-FLoc [8] still lists 36.6 and 89.2 | A corrected, stronger F3Loc baseline from one network |
+
+## Contributions
+
+Done (Colab, or desk estimate where stated):
+
+1. **Exact reproductions** of F3Loc (26 of 26 numbers within 0.1 pt) and UnLoc (all 10
+   success rates), with per-frame logs and dropped-frame checks: [`baseline/`](baseline/),
+   [`second-baseline/`](second-baseline/). Groundwork, not a novelty claim.
+2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, R@1m 36.6 → 47.0 (47.8 with
+   re-estimated statistics), SR@1m 89.2 → 94.6, the paper's best result, which used three
+   networks. Still to confirm with the authors' own scripts, and on Gibson(g), multi-view and
+   short walks.
+3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, SR@1m 94.6, 52 MB);
+   smaller inputs collapse without retraining because depths are over-estimated about 1.6×
+   at 320×240; the exported int8 model outputs only 31 distinct distances, none below 1.45 m
+   ([`shrinking/board-files/`](shrinking/board-files/)).
+4. **Memory-then-speed fit check on four boards (desk estimate):** Pi 5 and Jetson limited by
+   speed; ESP32-P4 and GAP9 by memory first; the floorplan lookup counted in the budget
+   ([`shrinking/fit-check/`](shrinking/fit-check/)).
+
+Planned, inshaAllah:
+
+5. Board measurements: memory, then latency with p99, p99.9 and max, on the Pi 5 and Jetson.
+6. int8 with the head kept in higher precision; small backbones (e.g. MobileNetV3-Small,
+   320×240, int8) distilled from the corrected F3Loc, giving an accuracy-against-size curve
+   down to microcontroller budgets.
+7. A small floorplan lookup (fp16, int8, or computed from a vector floorplan) and its accuracy cost.
+8. Memory against compute per board for the whole pipeline, with Shams's timing harness.
+9. Anytime localization with an accuracy-against-deadline curve per board.
+
+## Risks to novelty
+
+| Risk | How to handle it |
+|---|---|
+| Floorplan localization already runs on GAP9 [12, 13] | Cite both; state the difference (camera-only learned network vs. ToF range sensors and annotated plans) |
+| The BatchNorm issue may already be reported | F3Loc's GitHub issues could not be read automatically; read them by hand and confirm with the authors' scripts plus one `.eval()` line |
+| The BatchNorm result may depend on library versions | Record versions (E1: Lightning 2.5.6) and set the mode explicitly both ways |
+| Anytime alone is not new | Frame it as a deadline contract with per-board curves |
+| Hardware claims are still estimates | Run the board kit on the Pi 5 and Jetson first (no retraining needed) |
+| The field moves fast (five or more relevant floorplan papers in 2026) | Repeat this search before each milestone and before submission |
+| Gibson is simulated | Keep the real-building walk, or test on LaMAR as UnLoc does |
+| Overlap with Shams's part | Accuracy and compression here; the timing harness and its attribution in Shams's work |
+
+## References
+
+1. C. Chen, R. Wang, C. Vogel, M. Pollefeys. F3Loc: Fusion and Filtering for Floorplan Localization. CVPR 2024. https://arxiv.org/abs/2403.03370
+2. M. Wüest, F. Engelmann, O. Miksik, M. Pollefeys, D. Barath. UnLoc: Leveraging Depth Uncertainties for Floorplan Localization. ICLR 2026. https://arxiv.org/abs/2509.11301
+3. Z. Min et al. LASER: LAtent SpacE Rendering for 2D Visual Localization. CVPR 2022. https://openaccess.thecvf.com/content/CVPR2022/html/Min_LASER_LAtent_SpacE_Rendering_for_2D_Visual_Localization_CVPR_2022_paper.html
+4. H. Howard-Jenkins, J.-R. Ruiz-Sarmiento, V. A. Prisacariu. LaLaLoc: Latent Layout Localisation in Dynamic, Unvisited Environments. ICCV 2021. https://arxiv.org/abs/2104.09169
+5. Y. Grader, H. Averbuch-Elor. Supercharging Floorplan Localization with Semantic Rays. ICCV 2025. https://arxiv.org/abs/2507.09291
+6. H. Peng et al. FreeLoc: Online Floorplan Localization via Diffusion-Aided Pose Refinement. arXiv 2610.05011, 2026.
+7. S. Meng et al. From Uncertainty to Determinism: Coarse-to-Fine Visual Floorplan Localization without Ray Matching. arXiv 2607.26817, 2026.
+8. P. Zhong et al. DisCo-FLoc: Semantic-Free Floorplan Localization via SE(2)-Aware Contrastive Disambiguation. arXiv 2601.01822, 2026.
+9. J. Han et al. GALoc: Gravity Aligned Wireframes for Depth-Free Monocular Floorplan Localization. arXiv 2609.08385, 2026.
+10. A. Umemura, T. Kuwahara, M. Pollefeys, D. Barath. Z-FLoc: Zero-Shot Floorplan Localization via Geometric Primitives. arXiv 2606.04788, 2026.
+11. K. Ye, M. Chen, X. Zhang, X. Yang. Fusion of Depth and Semantics for Probabilistic Floorplan Localization. CVPR 2026 (abstract read only).
+12. H. Müller, N. Zimmerman, T. Polonelli, M. Magno, J. Behley, C. Stachniss, L. Benini. Fully On-board Low-Power Localization with Multizone Time-of-Flight Sensors on Nano-UAVs. arXiv 2212.00710.
+13. N. Zimmerman, H. Müller, M. Magno, L. Benini. Fully Onboard Low-Power Localization with Semantic Sensor Fusion on a Nano-UAV using Floor Plans. arXiv 2310.12536, 2024.
+14. D. Nadalini, M. Rusci, E. Cereda, L. Benini, F. Conti, D. Palossi. Multi-modal On-Device Learning for Monocular Depth Estimation on Ultra-low-power MCUs. arXiv 2512.00086.
+15. L. Scarciglia, A. Paolillo, D. Palossi. A Map-free Deep Learning-based Framework for Gate-to-Gate Monocular Visual Navigation aboard Miniaturized Aerial Vehicles. ICRA 2025. https://arxiv.org/abs/2503.05251
+16. J. Yang, J. Choi, M. Zinke, S.-J. Kang. QSCA: Quantization with Self-Compensating Auxiliary for Monocular Depth Estimation. NeurIPS 2025.
+17. X. Shen et al. QuartDepth: Post-Training Quantization for Real-Time Depth Estimation on the Edge. arXiv 2503.16709, 2025.
+18. J. Choi et al. SPA-Q: Structure-Preserving Adaptive Post-Training Quantization for Monocular Depth Estimation. arXiv 2611.04491, 2026.
+19. P. Bonazzi et al. TinyML Hits the Memory Wall: A Benchmark of Ten Sub-Watt Edge Devices. arXiv 2611.03392, 2026.
+20. J. Lin, W.-M. Chen, H. Cai, C. Gan, S. Han. MCUNetV2: Memory-Efficient Patch-based Inference for Tiny Deep Learning. NeurIPS 2021. https://arxiv.org/abs/2110.15352
+21. S. Wang, A. Pathania, T. Mitra. Neural Network Inference on Mobile SoCs. arXiv 1908.11450, 2019.
+22. C. Kwok, D. Fox, M. Meilă. Adaptive Real-time Particle Filters for Robot Localization. ICRA 2003.
+23. A. Soyyigit, S. Yao, H. Yun. Anytime-Lidar: Deadline-aware 3D Object Detection. RTCSA 2022.
+24. H. Teper et al. Anytime ROS 2: Timely Task Completion in Non-Preemptive Robotic Systems. RTAS 2026.
+25. Z. Nado et al. Evaluating Prediction-Time Batch Normalization for Robustness under Covariate Shift. arXiv 2006.10963, 2020.

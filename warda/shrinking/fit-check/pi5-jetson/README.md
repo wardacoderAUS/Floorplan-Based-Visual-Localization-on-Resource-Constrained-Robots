@@ -20,7 +20,7 @@ Since memory is not a constraint on these two boards, I went on to check the oth
 | Compute per image (640×480) | 41 GMACs | 712 GMACs |
 | Extra working memory | ~44 MB | ~0.5 GB |
 
-- F3Loc: exact numbers from the architecture ([`../../profile/frontend_profile.md`](../../profile/frontend_profile.md)).
+- F3Loc: exact numbers, counted from the network's architecture (mono network, 640×480 input).
 - UnLoc: measured from the authors' code (commit `3c7a301`) with random weights. UnLoc only uses the **encoder** of Depth Anything V2 Large. The depth head in the 1.34 GB file is loaded but never used. The image is resized to 686×518, which gives 1813 tokens.
 
 ## Step 1: Memory
