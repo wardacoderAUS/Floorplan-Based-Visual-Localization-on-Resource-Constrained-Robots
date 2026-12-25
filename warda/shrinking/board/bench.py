@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Memory and latency of the localization networks on the Raspberry Pi 5 and the Jetson Orin Nano.
+"""Memory and latency of the localization networks on the Raspberry Pi 5 and the Jetsons (Nano, Orin Nano).
 
-One script for both boards and both models (F3Loc and UnLoc). It reads a deploy folder made
+Works with Python 3.6 and TensorRT 8.2 (Jetson Nano) up to TensorRT 10 (Orin Nano).
+One script for all boards and both models (F3Loc and UnLoc). It reads a deploy folder made
 in Colab (models/*.onnx, golden/, board_manifest.json) and, for each model:
 
   1. Correctness: runs the golden test images and compares with the outputs Colab expects.
   2. Warm-up: runs until the board temperature stops rising (plan, Appendix C item 4).
-  3. Memory: peak extra system memory while the model runs (MemAvailable, sampled every 20 ms;
-     on the Jetson the CPU and GPU share this memory, so it covers both). Pi 5 also gets the
-     peak RSS of the process.
+  3. Memory: peak extra system memory while the model runs (drop in MemAvailable plus growth in
+     swap, sampled every 20 ms; on the Jetsons the CPU and GPU share this memory, so it covers
+     both). Pi 5 also gets the peak RSS of the process. A model that does not fit is recorded as
+     a result in failures.json, and the run goes on with the next one.
   4. Latency: at least 2000 frames (default), reported as p50 / p99 / p99.9 / max, never a mean.
 
 Backends:
@@ -76,10 +78,18 @@ def preprocess(img_bgr_u8, kind, in_shape):
 # Board state: temperature, memory, settings
 # --------------------------------------------------------------------------------------
 
+def run(cmd, **kw):
+    """subprocess.run that returns text; spelled the way Python 3.6 (Jetson Nano) accepts."""
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, **kw)
+
+
 def temp_c():
+    """Hottest sensor. The Jetson Nano's PMIC-Die sensor always says 100 C, so it is left out."""
     vals = []
     for z in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
         p = f"/sys/class/thermal/{z}/temp"
+        if "pmic" in read(f"/sys/class/thermal/{z}/type", "").lower():
+            continue
         try:
             vals.append(int(open(p).read().strip()) / 1000.0)
         except Exception:
@@ -87,26 +97,37 @@ def temp_c():
     return max(vals) if vals else float("nan")
 
 
-def mem_available_mb():
+def meminfo_mb(*keys):
+    """Sum of /proc/meminfo entries, in MB."""
     try:
-        for line in open("/proc/meminfo"):
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / 1024.0
+        vals = {l.split(":")[0]: int(l.split()[1]) / 1024.0 for l in open("/proc/meminfo") if ":" in l}
+        return sum(vals[k] for k in keys)
     except Exception:
-        pass
-    return float("nan")
+        return float("nan")
+
+
+def mem_available_mb():
+    return meminfo_mb("MemAvailable")
 
 
 class MemSampler:
-    """Lowest MemAvailable seen while running, every 20 ms, in a background thread."""
+    """Memory taken while running, sampled every 20 ms in a background thread.
+
+    The Jetson Nano swaps when its 4 GB run out, which would hide the memory a model needs, so
+    memory pushed out to swap is counted too, and reported on its own.
+    """
 
     def __init__(self, period=0.02):
-        self.period, self.min_avail, self._stop = period, float("inf"), False
+        self.period, self._stop = period, False
+        self.avail0, self.swap0 = mem_available_mb(), meminfo_mb("SwapFree")
+        self.peak_extra, self.peak_swap = 0.0, 0.0
         self.t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
         while not self._stop:
-            self.min_avail = min(self.min_avail, mem_available_mb())
+            swap = max(0.0, self.swap0 - meminfo_mb("SwapFree"))
+            self.peak_swap = max(self.peak_swap, swap)
+            self.peak_extra = max(self.peak_extra, self.avail0 - mem_available_mb() + swap)
             time.sleep(self.period)
 
     def __enter__(self):
@@ -138,7 +159,7 @@ def read(path, default="n/a"):
 
 def sh(cmd):
     try:
-        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30).stdout.strip()
+        return run(cmd, shell=True, timeout=30).stdout.strip()
     except Exception:
         return "n/a"
 
@@ -152,7 +173,7 @@ def settings(args):
         "backend": args.backend, "core_mask": sh(f"taskset -cp {os.getpid()}").split(":")[-1].strip(),
         "sched": sh(f"chrt -p {os.getpid()}").replace("\n", "; "),
         "kit_git": sh(f"git -C {os.path.dirname(os.path.abspath(__file__))} rev-parse --short HEAD") or "n/a",
-        "stressor": args.stressor,
+        "stressor": args.stressor, "ram_MB": round(meminfo_mb("MemTotal")), "swap_MB": round(meminfo_mb("SwapTotal")),
     }
     if args.backend == "ort":
         import onnxruntime as ort
@@ -163,7 +184,8 @@ def settings(args):
                                             for k in ("min", "max", "cur"))
     else:
         s["trtexec"] = args.trtexec
-        s["tensorrt"] = sh(f"{args.trtexec} --help 2>&1 | head -1")
+        s["tensorrt"] = sh("dpkg-query -W -f='${Version}' tensorrt 2>/dev/null") or "n/a"
+        s["workspace_MB"] = args.workspace_mb
         s["power_mode"] = sh("nvpmodel -q 2>/dev/null | tr '\\n' ' '")
         s["jetpack_l4t"] = read("/etc/nv_tegra_release").split("\n")[0]
     return s
@@ -239,7 +261,7 @@ def golden_diff(outputs, expected):
 def run_ort(name, m, deploy, golden_imgs, expected, args, log):
     import onnxruntime as ort
     path = f"{deploy}/models/{m['file']}"
-    base_avail, base_rss = mem_available_mb(), rss_peak_mb()
+    base_rss = rss_peak_mb()
     so = ort.SessionOptions()
     so.intra_op_num_threads = args.threads
     so.log_severity_level = 3
@@ -269,17 +291,17 @@ def run_ort(name, m, deploy, golden_imgs, expected, args, log):
         n = frames_for(m, "ort", args)
         for i in range(n):
             im = golden_imgs[i % len(golden_imgs)]
-            t0 = time.perf_counter_ns()
+            t0 = time.perf_counter()
             x = preprocess(im, m["preprocess"], shape)
-            t1 = time.perf_counter_ns()
+            t1 = time.perf_counter()
             infer(x)
-            t2 = time.perf_counter_ns()
-            p, q = (t1 - t0) / 1e6, (t2 - t1) / 1e6
+            t2 = time.perf_counter()
+            p, q = (t1 - t0) * 1e3, (t2 - t1) * 1e3
             pre_ms.append(p); net_ms.append(q); tot_ms.append(p + q)
             rows.append((i, p, q, p + q, temp_c() if i % 50 == 0 else ""))
             if (i + 1) % max(1, n // 10) == 0:
                 log(f"  {i + 1}/{n} frames, network p50 so far {np.percentile(net_ms, 50):.1f} ms")
-    mem = dict(peak_extra_system_MB=base_avail - ms.min_avail, peak_rss_MB=rss_peak_mb(),
+    mem = dict(peak_extra_system_MB=ms.peak_extra, swap_used_MB=ms.peak_swap, peak_rss_MB=rss_peak_mb(),
                rss_before_model_MB=base_rss)
     return dict(golden_diff=diffs, warmup_s=warm_s, temp_c=warm_c, memory=mem,
                 preprocess_ms=pct(pre_ms), network_ms=pct(net_ms), total_ms=pct(tot_ms)), \
@@ -290,12 +312,34 @@ def run_ort(name, m, deploy, golden_imgs, expected, args, log):
 # TensorRT via trtexec (Jetson)
 # --------------------------------------------------------------------------------------
 
-def trtexec(args, *a, log=None, timeout=7200):
-    cmd = [args.trtexec, *a]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+class DoesNotFit(RuntimeError):
+    """The model ran out of memory on this board."""
+
+
+def trtexec(args, *a):
+    cmd = [args.trtexec] + list(a)
+    r = run(cmd)
     if r.returncode != 0:
-        raise RuntimeError(f"trtexec failed: {' '.join(cmd)}\n{r.stdout[-3000:]}\n{r.stderr[-2000:]}")
+        text = r.stdout[-3000:] + "\n" + r.stderr[-2000:]
+        killed = r.returncode in (-9, 137)       # Linux stops the process when memory runs out
+        if killed or re.search(r"out of memory|OutOfMemory|bad_alloc|NvMapMemAlloc|Cannot allocate memory", text, re.I):
+            raise DoesNotFit(f"trtexec ran out of memory{' (stopped by Linux)' if killed else ''}\n{text}")
+        raise RuntimeError(f"trtexec failed: {' '.join(cmd)}\n{text}")
     return r.stdout
+
+
+def build_flags(args):
+    """TensorRT 8.2 (Jetson Nano) and TensorRT 10 (Orin Nano) name these two options differently."""
+    h = run([args.trtexec, "--help"])
+    text = h.stdout + h.stderr
+    return ["--skipInference" if "--skipInference" in text else "--buildOnly",
+            f"--memPoolSize=workspace:{args.workspace_mb}" if "--memPoolSize" in text else f"--workspace={args.workspace_mb}"]
+
+
+def has_int8_gpu():
+    """The Jetson Nano's GPU has no int8 instructions; the Orin Nano's does."""
+    board = read("/proc/device-tree/model", "").lower()
+    return not ("jetson nano" in board or "jetson-nano" in board)
 
 
 def parse_export_output(path):
@@ -313,9 +357,12 @@ def run_trt(name, m, prec, deploy, golden_imgs, expected, args, log, work):
     if not os.path.exists(engine):
         log(f"  building TensorRT engine ({prec}) ...")
         t0 = time.time()
-        trtexec(args, f"--onnx={path}", f"--saveEngine={engine}", *flags,
-                f"--memPoolSize=workspace:{args.workspace_mb}", "--skipInference")
-        log(f"  engine built in {time.time() - t0:.0f} s")
+        with MemSampler() as mb:
+            trtexec(args, f"--onnx={path}", f"--saveEngine={engine}.part", *(flags + build_flags(args)))
+        os.replace(engine + ".part", engine)
+        json.dump(dict(build_s=time.time() - t0, build_peak_extra_MB=mb.peak_extra, build_swap_MB=mb.peak_swap),
+                  open(engine + ".json", "w"))
+        log(f"  engine built in {time.time() - t0:.0f} s, peak extra memory {mb.peak_extra:.0f} MB (swap {mb.peak_swap:.0f} MB)")
 
     # 1. golden: one trtexec call per image, inputs as raw float32
     outs = []
@@ -341,7 +388,6 @@ def run_trt(name, m, prec, deploy, golden_imgs, expected, args, log, work):
     # 3./4. measured window, with memory sampled meanwhile
     n = frames_for(m, "trt", args)
     times = f"{work}/{name}_{prec}_times.json"
-    base_avail = mem_available_mb()
     with MemSampler() as ms:
         outp = trtexec(args, f"--loadEngine={engine}", f"--loadInputs={inp_name}:{fin}",
                        f"--iterations={n}", "--duration=0", "--warmUp=500", "--useSpinWait",
@@ -355,12 +401,14 @@ def run_trt(name, m, prec, deploy, golden_imgs, expected, args, log, work):
     pre = []
     for i in range(min(n, 500)):
         im = golden_imgs[i % len(golden_imgs)]
-        t0 = time.perf_counter_ns()
+        t0 = time.perf_counter()
         preprocess(im, m["preprocess"], shape)
-        pre.append((time.perf_counter_ns() - t0) / 1e6)
+        pre.append((time.perf_counter() - t0) * 1e3)
     rows = [(i, lat[i], comp[i]) for i in range(len(lat))]
-    mem = dict(peak_extra_system_MB=base_avail - ms.min_avail, trtexec_memory_lines=dev_mem[:4],
+    mem = dict(peak_extra_system_MB=ms.peak_extra, swap_used_MB=ms.peak_swap, trtexec_memory_lines=dev_mem[:4],
                engine_MB=os.path.getsize(engine) / 1e6)
+    if os.path.exists(engine + ".json"):
+        mem.update(json.load(open(engine + ".json")))
     return dict(golden_diff=diffs, warmup_s=warm_s, temp_c=warm_c, memory=mem,
                 preprocess_ms=pct(pre), network_ms=pct(lat), network_compute_only_ms=pct(comp)), \
         ("frame", "latency_ms_incl_copies", "compute_ms"), rows
@@ -381,9 +429,11 @@ def main():
     ap.add_argument("--warmup-max", type=float, default=900)
     ap.add_argument("--trtexec", default=shutil.which("trtexec") or "/usr/src/tensorrt/bin/trtexec")
     ap.add_argument("--trt-int8-flags", default="--int8", help="trtexec flags for QDQ int8 models")
-    ap.add_argument("--workspace-mb", type=int, default=2048)
+    ap.add_argument("--workspace-mb", type=int, default=0, help="trt: memory TensorRT may use for scratch (default: a quarter of the RAM, at most 2048)")
     ap.add_argument("--stressor", default="none", help="recorded only (contention experiments)")
     args = ap.parse_args()
+    if not args.workspace_mb:
+        args.workspace_mb = int(min(2048, max(256, meminfo_mb("MemTotal") / 4)))
 
     deploy = os.path.abspath(args.deploy)
     man = json.load(open(f"{deploy}/board_manifest.json"))
@@ -396,10 +446,19 @@ def main():
 
     golden_imgs = np.load(f"{deploy}/golden/{man['golden']['images']}")
     names = [s for s in args.models.split(",") if s] or man.get("default", list(man["models"]))
+    if args.backend == "ort" and len(names) > 1:
+        # One fresh process per model. In a shared one, a model reuses memory the model before it
+        # left behind, and its own memory looks far too small.
+        log_f.close()
+        for name in names:
+            subprocess.call([sys.executable, os.path.abspath(__file__)] + sys.argv[1:] + ["--models", name])
+        return
     st = settings(args)
     log(f"== {st['board'] or st['machine']} | backend {args.backend} | models {names}")
     res_path = f"{args.out}/results.json"
     results = json.load(open(res_path)) if os.path.exists(res_path) else {}
+    fail_path = f"{args.out}/failures.json"
+    failures = json.load(open(fail_path)) if os.path.exists(fail_path) else {}
     work = tempfile.mkdtemp(prefix="bench_") if args.backend == "ort" else os.path.join(args.out, "engines")
     os.makedirs(work, exist_ok=True)
 
@@ -416,11 +475,23 @@ def main():
             if key in results:
                 log(f"-- {key}: done already, skipping (delete it from results.json to rerun)")
                 continue
+            if prec == "int8" and args.backend == "trt" and not has_int8_gpu():
+                log(f"-- {key}: skipped, this board's GPU has no int8 (use fp16)")
+                continue
             log(f"-- {key}  ({m['file']}, {m['file_MB']:.1f} MB, input {m['input_shape']})")
-            if args.backend == "ort":
-                r, cols, rows = run_ort(name, m, deploy, golden_imgs, expected, args, log)
-            else:
-                r, cols, rows = run_trt(name, m, prec, deploy, golden_imgs, expected, args, log, work)
+            try:
+                if args.backend == "ort":
+                    r, cols, rows = run_ort(name, m, deploy, golden_imgs, expected, args, log)
+                else:
+                    r, cols, rows = run_trt(name, m, prec, deploy, golden_imgs, expected, args, log, work)
+            except (DoesNotFit, MemoryError, RuntimeError) as e:
+                fits = not isinstance(e, (DoesNotFit, MemoryError))
+                failures[key] = dict(reason="error" if fits else "does not fit in memory", detail=str(e)[-1500:], settings=st)
+                json.dump(failures, open(fail_path, "w"), indent=1)
+                log(f"   FAILED: {failures[key]['reason']}\n{str(e)[-800:]}")
+                continue
+            failures.pop(key, None)
+            json.dump(failures, open(fail_path, "w"), indent=1)
             tol = m["golden_tol"] * (4 if prec == "fp16" and m["precision"] == "fp32" else 1)
             r["golden_ok"] = bool(max(r["golden_diff"]) <= tol)
             r["golden_tol"] = tol
@@ -436,7 +507,7 @@ def main():
             json.dump(results, open(res_path, "w"), indent=1)
             nm = r["network_ms"]
             log(f"   network ms p50 {nm['p50']:.2f}  p99 {nm['p99']:.2f}  p99.9 {nm['p99_9']:.2f}  max {nm['max']:.2f}"
-                f"  (n={nm['n']}) | peak extra memory {r['memory']['peak_extra_system_MB']:.0f} MB"
+                f"  (n={nm['n']}) | peak extra memory {r['memory']['peak_extra_system_MB']:.0f} MB (swap {r['memory']['swap_used_MB']:.0f})"
                 f" | golden {'OK' if r['golden_ok'] else 'MISMATCH'}")
     log(f"results: {res_path}")
 

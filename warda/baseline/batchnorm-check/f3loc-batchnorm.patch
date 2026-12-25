@@ -1,0 +1,84 @@
+diff --git a/eval_filtering.py b/eval_filtering.py
+index 0e9ea49..ad6968d 100644
+--- a/eval_filtering.py
++++ b/eval_filtering.py
+@@ -57,6 +57,14 @@ def evaluate_filtering():
+     parser.add_argument(
+         "--out_prefix", type=str, default=None, help="[E1] prefix for CSV outputs"
+     )
++    # [BN] which mode the depth networks run their BatchNorm in
++    parser.add_argument(
++        "--bn",
++        type=str,
++        default="authors",
++        choices=["authors", "eval"],
++        help="[BN] authors: scripts as released; eval: call .eval() on every network",
++    )
+     args = parser.parse_args()
+ 
+     # get device
+@@ -140,6 +148,22 @@ def evaluate_filtering():
+         ).to(device)
+         comp_net.eval()  # this is needed to disable batchnorm
+ 
++    # [BN] the released scripts call .eval() only on comp_net. With --bn eval, do it for all.
++    for bn_name in ("d_net", "mv_net", "comp_net"):
++        bn_net = locals().get(bn_name)
++        if bn_net is None:
++            continue
++        if args.bn == "eval":
++            bn_net.eval()
++        bn_modes = [
++            m.training
++            for m in bn_net.modules()
++            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)
++        ]
++        print(f"[BN] {bn_name}: {sum(bn_modes)} of {len(bn_modes)} BatchNorm layers in training mode")
++        want_training = args.bn == "authors" and bn_name != "comp_net"
++        assert all(t == want_training for t in bn_modes), f"[BN] unexpected mode in {bn_name}"
++
+     # get desdf for the scene
+     print("load desdf ...")
+     desdfs = {}
+diff --git a/eval_observation.py b/eval_observation.py
+index 336ea12..f80e4ee 100644
+--- a/eval_observation.py
++++ b/eval_observation.py
+@@ -52,6 +52,14 @@ def evaluate_observation():
+     parser.add_argument(
+         "--out_csv", type=str, default=None, help="[E1] write one row per frame"
+     )
++    # [BN] which mode the depth networks run their BatchNorm in
++    parser.add_argument(
++        "--bn",
++        type=str,
++        default="authors",
++        choices=["authors", "eval"],
++        help="[BN] authors: scripts as released; eval: call .eval() on every network",
++    )
+     args = parser.parse_args()
+ 
+     # get device
+@@ -134,6 +142,22 @@ def evaluate_observation():
+         ).to(device)
+         comp_net.eval()  # this is needed to disable batchnorm
+ 
++    # [BN] the released scripts call .eval() only on comp_net. With --bn eval, do it for all.
++    for bn_name in ("d_net", "mv_net", "comp_net"):
++        bn_net = locals().get(bn_name)
++        if bn_net is None:
++            continue
++        if args.bn == "eval":
++            bn_net.eval()
++        bn_modes = [
++            m.training
++            for m in bn_net.modules()
++            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)
++        ]
++        print(f"[BN] {bn_name}: {sum(bn_modes)} of {len(bn_modes)} BatchNorm layers in training mode")
++        want_training = args.bn == "authors" and bn_name != "comp_net"
++        assert all(t == want_training for t in bn_modes), f"[BN] unexpected mode in {bn_name}"
++
+     # =====================
+     # ==== EVALUATION =====
+     # =====================

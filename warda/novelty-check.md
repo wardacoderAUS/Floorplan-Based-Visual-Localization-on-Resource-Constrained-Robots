@@ -16,11 +16,12 @@ work, so the contribution is the combination and the measurements, not one new t
 
 - **New, done:** F3Loc's released evaluation scripts run the single-image network with
   BatchNorm in training mode. In evaluation mode the same weights reach R@1m 47.0 instead of
-  36.6, and 100-frame success 94.6 instead of 89.2. No published report of this was found, and
-  2026 papers still compare against 36.6 and 89.2.
+  36.6 on Gibson(f) and 43.5 instead of 33.6 on Gibson(g), confirmed with the authors' own scripts
+  ([`baseline/batchnorm-check/`](baseline/batchnorm-check/)). No published report of this was
+  found, and 2026 papers still compare against 36.6 and 89.2.
 - **New, partly done:** the first accuracy measurements for compressing a floorplan
   localization network (fp16, smaller inputs, int8), each with its cause.
-- **New, planned:** memory and latency on the Pi 5, Jetson Orin Nano, ESP32-P4 and GAP9, and
+- **New, planned:** memory and latency on the Pi 5, Jetson Nano (Orin Nano if available), ESP32-P4 and GAP9, and
   whether memory or computation limits each board, including the floorplan lookup table.
 - **Closest threat:** floorplan localization already runs fully on a GAP9 nano-drone, but
   with time-of-flight range sensors, not a camera-only learned network (Müller et al.;
@@ -32,9 +33,9 @@ Nothing has been measured on a board yet, so the hardware part is still a plan.
 
 | Area | Closest prior work | What it does not cover | Gap this thesis fills |
 |---|---|---|---|
-| Learned floorplan localization | F3Loc [1], UnLoc [2], LASER [3], LaLaLoc [4], SemRayLoc [5], FreeLoc [6], CF²Loc [7], DisCo-FLoc [8], GALoc [9], Z-FLoc [10] | Timed on desktop GPUs or one CPU only; no embedded board, memory figures or compression | The same method family measured and compressed on four embedded boards |
+| Learned floorplan localization | F3Loc [1], UnLoc [2], LASER [3], LaLaLoc [4], SemRayLoc [5], FreeLoc [6], CF²Loc [7], DisCo-FLoc [8], GALoc [9], Z-FLoc [10], Ye et al. [11] | Timed on desktop GPUs or one CPU only; no embedded board, memory figures or compression | The same method family measured and compressed on four embedded boards |
 | Floorplan or map localization on a microcontroller | Müller et al. [12], Zimmerman et al. [13]: Monte Carlo localization fully on GAP9, 0.2–30 ms, map stored as 8-bit distances | Geometry from time-of-flight range sensors; semantic plans need annotation; no learned depth from the camera | Camera only, plain floorplan, learned wall-distance network on the microcontroller |
-| Tiny depth networks on microcontrollers | µPyD-Net on GAP9 [14]: 107k parameters, 48×48 input | General depth maps, not used for localization | A small network for floorplan rays, judged by localization accuracy |
+| Tiny depth networks on microcontrollers | µPyD-Net on GAP9 [14]: 107k parameters, 48×48 input; related: map-free camera navigation on small drones [15] | General depth maps, not used for localization | A small network for floorplan rays, judged by localization accuracy |
 | Quantizing depth networks | QSCA [16], QuartDepth [17], SPA-Q [18]: 4-bit post-training quantization | Judged with depth metrics on GPU or a simulated ASIC; no localization, no microcontroller | int8 effects measured on R@1m and SR@1m, diagnosed per output |
 | Memory-bound or compute-bound | TinyML Hits the Memory Wall [19] (ten sub-watt devices incl. GAP9), MCUNetV2 [20], mobile SoCs [21] | Classification at 64×64; no ESP32-P4, Pi 5 or Jetson in the same study; no localization pipeline | Memory against compute for the whole pipeline, network plus floorplan lookup, microcontrollers and SoCs side by side |
 | Anytime or deadline-aware localization | Adaptive real-time particle filters [22], Anytime-Lidar [23], Anytime ROS 2 [24], coarse-to-fine search in SemRayLoc [5] and CF²Loc [7] | No deadline contract for floorplan localization; no per-board accuracy-against-deadline curve | Anytime floorplan localization with that curve on each board |
@@ -47,14 +48,15 @@ Done (Colab, or desk estimate where stated):
 1. **Exact reproductions** of F3Loc (26 of 26 numbers within 0.1 pt) and UnLoc (all 10
    success rates), with per-frame logs and dropped-frame checks: [`baseline/`](baseline/),
    [`second-baseline/`](second-baseline/). Groundwork, not a novelty claim.
-2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, R@1m 36.6 → 47.0 (47.8 with
-   re-estimated statistics), SR@1m 89.2 → 94.6, the paper's best result, which used three
-   networks. Still to confirm with the authors' own scripts, and on Gibson(g), multi-view and
-   short walks.
-3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, SR@1m 94.6, 52 MB);
+2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, confirmed with the authors' own
+   scripts. R@1m 36.6 → 47.0 on Gibson(f) (47.8 with re-estimated statistics) and 33.6 → 43.5 on
+   Gibson(g); 33 → 35 of 37 walks. One corrected network does about as well at 1 m as the paper's
+   released fusion model, which uses three. Short walks still to run.
+3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, 35 of 37 walks, 52 MB);
    smaller inputs collapse without retraining because depths are over-estimated about 1.6×
    at 320×240; the exported int8 model outputs only 31 distinct distances, none below 1.45 m
-   ([`shrinking/board-files/`](shrinking/board-files/)).
+   ([`shrinking/board-files/`](shrinking/board-files/)); a repair is ready to run
+   ([`shrinking/int8-fix/`](shrinking/int8-fix/)).
 4. **Memory-then-speed fit check on four boards (desk estimate):** Pi 5 and Jetson limited by
    speed; ESP32-P4 and GAP9 by memory first; the floorplan lookup counted in the budget
    ([`shrinking/fit-check/`](shrinking/fit-check/)).
@@ -74,8 +76,8 @@ Planned, inshaAllah:
 | Risk | How to handle it |
 |---|---|
 | Floorplan localization already runs on GAP9 [12, 13] | Cite both; state the difference (camera-only learned network vs. ToF range sensors and annotated plans) |
-| The BatchNorm issue may already be reported | F3Loc's GitHub issues could not be read automatically; read them by hand and confirm with the authors' scripts plus one `.eval()` line |
-| The BatchNorm result may depend on library versions | Record versions (E1: Lightning 2.5.6) and set the mode explicitly both ways |
+| The BatchNorm issue may already be reported | F3Loc's GitHub issues could not be read automatically; read them by hand. The effect itself is confirmed with the authors' scripts |
+| The BatchNorm result may depend on library versions | Checked: versions recorded, the mode set and verified both ways, and the released mode still gives 36.6 |
 | Anytime alone is not new | Frame it as a deadline contract with per-board curves |
 | Hardware claims are still estimates | Run the board kit on the Pi 5 and Jetson first (no retraining needed) |
 | The field moves fast (five or more relevant floorplan papers in 2026) | Repeat this search before each milestone and before submission |

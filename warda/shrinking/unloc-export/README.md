@@ -10,7 +10,8 @@ is downloaded. It takes several hours; if Colab disconnects, Run all again and i
 ## What it does
 
 1. **Export:** fp32 (the reference), fp16 (for the Jetson GPU), and int8. int8 is static,
-   symmetric and per-channel, calibrated on 64 training-scene images, as for F3Loc.
+   symmetric and per-channel, calibrated on 64 training-scene images. UnLoc's small head stays in
+   float, because that is most likely what broke the first F3Loc int8 model.
 2. **Check:** each model against UnLoc's own PyTorch network on 16 test images.
 3. **Memory:** file size and peak RAM of each model in ONNX Runtime (Colab's CPU, as a
    stand-in for the Pi 5), plus the size of the floorplan lookup per test scene.
@@ -35,7 +36,11 @@ Speed is not measured in Colab (it is not one of our boards); the board kit does
   head in its checkpoint is never used.
 - **BatchNorm:** UnLoc's evaluation runs the head's BatchNorm in training mode. For one image
   that equals InstanceNorm, so the export writes it that way and keeps the published maths.
-- **fp16:** the head's attention scales q and k before the dot product instead of after (same
+- **One file for all boards:** the export uses ONNX opset 13 and only operations that the Jetson
+  Nano's TensorRT 8.2 supports. So LayerNorm is written out in basic operations, and the encoder's
+  position table is resized once at export. The notebook checks this for every file.
+- **fp16:** LayerNorm is written so that large values do not overflow.
+  The head's attention scales q and k before the dot product instead of after (same
   result), so fp16 cannot overflow, as in the F3Loc fix.
 - **int8:** the attention matrix multiplications between activations stay in float, which is
   usual for transformers. The activation ranges are computed in chunks, because ONNX Runtime's

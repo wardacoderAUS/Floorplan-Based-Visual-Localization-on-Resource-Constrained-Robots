@@ -9,7 +9,7 @@ What the exported model does (one image, 640x480 Gibson frame):
     output "loc":   (1, 40) depth per image column (Laplace location)
            "scale": (1, 40) its uncertainty (Laplace scale, > 0)
 
-Two changes against the authors' code, both the same maths:
+Four changes against the authors' code, all the same maths:
 1. UnLoc's evaluation runs the head's BatchNorm in training mode (the model is never put in
    eval mode), so each image is normalised with its own statistics. For one image this is
    exactly InstanceNorm over (H, W) with the BatchNorm's affine weights. The deploy net
@@ -18,10 +18,16 @@ Two changes against the authors' code, both the same maths:
    65504 (fp16 maximum) before the division. The deploy net scales Q and K by 128**-0.25
    each first (same result), and drops the clamp at +-1e11, which an fp32 value of Q.K /
    sqrt(128) cannot reach in practice (the check against the original catches it if so).
+3. LayerNorm is written out in basic operations. The Jetson Nano's TensorRT (8.2) has no
+   LayerNorm and supports ONNX only up to opset 13. Values are divided by 16 before squaring,
+   so fp16 does not overflow on the encoder's large activations.
+4. The encoder's position table is resized once here instead of inside the model, because
+   TensorRT 8.2 has no cubic resize. It is a constant for a fixed image size.
 
 Only the Depth Anything *encoder* is used by UnLoc (its depth head is loaded but unused),
 so only the encoder is exported.
 """
+import copy
 import hashlib
 import os
 import subprocess
@@ -37,13 +43,42 @@ import torch.nn.functional as F
 # Deploy network
 # --------------------------------------------------------------------------------------
 
+class BasicLayerNorm(nn.Module):
+    """nn.LayerNorm over the last dimension, in basic operations and safe in fp16."""
+
+    def __init__(self, ln, s=16.0):
+        super().__init__()
+        self.weight, self.bias, self.s, self.eps = ln.weight, ln.bias, s, ln.eps / (s * s)
+
+    def forward(self, x):
+        x = x / self.s
+        x = x - x.mean(dim=-1, keepdim=True)
+        return x / torch.sqrt((x * x).mean(dim=-1, keepdim=True) + self.eps) * self.weight + self.bias
+
+
+def portable_encoder(vit, in_hw):
+    """The same encoder (weights shared, the original is not touched) without LayerNorm layers
+    and with the position table fixed for one input size."""
+    v = copy.deepcopy(vit, {id(p): p for p in vit.parameters()})
+    for mod in list(v.modules()):
+        for name, ch in list(mod.named_children()):
+            if isinstance(ch, nn.LayerNorm):
+                setattr(mod, name, BasicLayerNorm(ch))
+    n = (in_hw[0] // vit.patch_size) * (in_hw[1] // vit.patch_size) + 1
+    with torch.no_grad():
+        dummy = torch.zeros(1, n, vit.pos_embed.shape[-1], device=vit.pos_embed.device)
+        v.register_buffer("fixed_pos", vit.interpolate_pos_encoding(dummy, *in_hw).clone().contiguous())
+    v.interpolate_pos_encoding = lambda x, w, h: v.fixed_pos
+    return v
+
+
 class DeployNet(nn.Module):
     """UnLocDepthNet (encoder of UnLocDepthModule) for one preprocessed image, no mask."""
 
-    def __init__(self, unloc_depth_net, img_hw=(480, 640)):
+    def __init__(self, unloc_depth_net, img_hw=(480, 640), in_hw=(518, 686)):
         super().__init__()
         feat = unloc_depth_net.depth_feature
-        self.vit = feat.da.pretrained
+        self.vit = portable_encoder(feat.da.pretrained, in_hw)
         self.fH, self.fW = img_hw[0] // 16, img_hw[1] // 16
 
         conv, bn = feat.conv.convbn.convbn[0], feat.conv.convbn.convbn[1]
@@ -112,29 +147,39 @@ def preprocess(unloc_depth_net, img_chw):
 # Export, fp16, int8
 # --------------------------------------------------------------------------------------
 
-def export_onnx(net, example, path, opset=18):
-    """Export DeployNet to one ONNX file (weights inside the file)."""
+def export_onnx(net, example, path, opset=13):
+    """Export DeployNet to one ONNX file (weights inside the file). Opset 13 is the newest that
+    the Jetson Nano's TensorRT reads; newer boards read it too, so all boards use one file."""
+    import onnx
     net = net.eval()
     tmp = path + ".tmp.onnx"
-    try:
-        prog = torch.onnx.export(net, (torch.from_numpy(example),), dynamo=True,
-                                 input_names=["image"], output_names=["loc", "scale"],
-                                 opset_version=opset, external_data=False, optimize=True)
-        prog.save(tmp)
-        how = "dynamo"
-    except Exception as e:  # older/newer torch: fall back to the TorchScript exporter
-        print(f"  dynamo export failed ({type(e).__name__}: {str(e)[:200]}); using the TorchScript exporter")
-        torch.onnx.export(net, (torch.from_numpy(example),), tmp, dynamo=False,
-                          input_names=["image"], output_names=["loc", "scale"],
-                          opset_version=17, do_constant_folding=True)
-        how = "torchscript"
-    import onnx
+    torch.onnx.export(net, (torch.from_numpy(example),), tmp, dynamo=False,
+                      input_names=["image"], output_names=["loc", "scale"],
+                      opset_version=opset, do_constant_folding=True)
     m = onnx.load(tmp, load_external_data=True)
     onnx.save(m, path)                        # single file
     for f in os.listdir(os.path.dirname(path) or "."):
         if f.startswith(os.path.basename(tmp)):
             os.remove(os.path.join(os.path.dirname(path) or ".", f))
-    return how
+    return "torchscript"
+
+
+# Operations this network may use, all supported by TensorRT 8.2 (onnx-tensorrt 8.2-GA, docs/operators.md)
+TRT82_OPS = set("""Add And Cast Clip Concat Constant ConstantOfShape Conv DequantizeLinear Div Einsum Equal Erf
+Expand Flatten Gather Gemm Greater Identity InstanceNormalization Less MatMul Max Min Mul Neg Not Or Pad Pow
+QuantizeLinear ReduceMean ReduceSum Relu Reshape Resize Shape Sigmoid Slice Softmax Softplus Split Sqrt Squeeze Sub Tanh
+Tile Transpose Unsqueeze Where""".split())
+
+
+def trt82_problems(path):
+    """Reasons why the Jetson Nano's TensorRT 8.2 would refuse this file (empty list: none found)."""
+    import onnx
+    m = onnx.load(path, load_external_data=False)
+    out = [f"opset {o.version} (newest supported: 13)" for o in m.opset_import if o.domain in ("", "ai.onnx") and o.version > 13]
+    out += [f"operation {t} is not supported" for t in sorted({n.op_type for n in m.graph.node} - TRT82_OPS)]
+    if any(n.op_type == "Resize" and any(a.name == "mode" and a.s == b"cubic" for a in n.attribute) for n in m.graph.node):
+        out.append("cubic Resize is not supported")
+    return out
 
 
 def to_fp16(src, dst):
@@ -159,6 +204,20 @@ def activation_matmuls(path):
             derived.update(n.output)
     return [n.name for n in m.graph.node
             if n.op_type == "MatMul" and not any(i in derived for i in n.input)]
+
+
+def head_nodes(path):
+    """Everything after the last convolution: UnLoc's own small head. It stays in float, because
+    its outputs are the distances themselves and it is under 1% of the network."""
+    import onnx
+    nodes = list(onnx.load(path, load_external_data=False).graph.node)
+    last = max(i for i, n in enumerate(nodes) if n.op_type == "Conv")
+    reach, names = set(nodes[last].output), []
+    for n in nodes[last + 1:]:
+        if reach & set(n.input):
+            reach |= set(n.output)
+            names.append(n.name)
+    return names
 
 
 def calibrate_minmax(path, calib_arrays, providers, op_types=("Conv", "MatMul", "Gemm"),
@@ -227,13 +286,14 @@ def calibrate_minmax(path, calib_arrays, providers, op_types=("Conv", "MatMul", 
 def quantize_int8(src, dst, calib_arrays, providers, log=print):
     """Static int8, QDQ format, symmetric, per-channel weights (same recipe as the F3Loc
     ladder). Conv/MatMul/Gemm with a weight are quantized; the two attention MatMuls between
-    activations stay in float (standard for ViTs; int8 there costs accuracy).
-    Returns (number of float attention MatMuls, number of QuantizeLinear nodes)."""
+    activations stay in float (standard for ViTs; int8 there costs accuracy), and so does the head
+    after the last convolution. Returns (number of MatMuls left in float, number of
+    QuantizeLinear nodes)."""
     import inspect
-    import json
-    import onnx
     from onnxruntime.quantization import CalibrationMethod, QuantFormat, QuantType, quantize_static
-    excl = activation_matmuls(src)
+    import onnx
+    matmuls = {n.name for n in onnx.load(src, load_external_data=False).graph.node if n.op_type in ("MatMul", "Gemm")}
+    excl = sorted(set(activation_matmuls(src)) | (set(head_nodes(src)) & matmuls))
     ranges = calibrate_minmax(src, calib_arrays, providers, exclude=set(excl), log=log)
     kw = dict(quant_format=QuantFormat.QDQ, per_channel=True,
               activation_type=QuantType.QInt8, weight_type=QuantType.QInt8,
@@ -261,6 +321,9 @@ def session(path, providers):
     import onnxruntime as ort
     so = ort.SessionOptions()
     so.log_severity_level = 3
+    if "fp16" in os.path.basename(path):
+        # ONNX Runtime's optimizer can hang on fp16 files; the maths is the same without it
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     return ort.InferenceSession(path, so, providers=providers)
 
 

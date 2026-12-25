@@ -77,6 +77,7 @@ Table 3 RMSE also matches: 0.12 m (succeeded) and 0.51 m (all) for fusion; 0.18 
 
 ### Observations
 
+- **After this run:** the mono numbers come from BatchNorm in training mode, as in the authors' scripts. In evaluation mode the same weights are about 10 points better: [`batchnorm-check/`](batchnorm-check/).
 - **Single frames are ambiguous; the filter resolves it.** The best single-frame model places only ~45% of samples within 1 m (many places look alike); with the filter over 100 frames, 94.6% of trajectories succeed. On constrained hardware the filter cannot be dropped.
 - **Mono and multi-view fail in different cases.** Forward motion favours multi-view (45.2 vs 36.6); general motion with rotation favours mono (33.7 vs 31.0 in the paper), because multi-view needs camera translation. Fusion is best in both. These are the paper's findings; our run confirms them.
 - **Not in the paper:** on `gibson_f`, fusion reaches R@1m 47.4, and hard selection gives exactly the multi-view numbers, because forward motion always exceeds the selection threshold.

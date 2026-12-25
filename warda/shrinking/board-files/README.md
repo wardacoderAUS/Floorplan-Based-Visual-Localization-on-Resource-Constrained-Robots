@@ -32,9 +32,8 @@ on the same 32 images (`expected_mono_*.npy` on Drive):
 - No output is below 1.45 m, while about half of the fp32 outputs (49%) are. So every wall
   closer than 1.45 m is wrong by construction, and sub-metre localization is not possible with
   this model.
-- This points to the last layers (the depth probabilities and the depth output) being quantized
-  with too coarse a range. It is a quantization setting to change, not a limit of int8. Next:
-  keep the head and output in fp32, calibrate the backbone with percentile or entropy ranges,
-  then run the accuracy steps R7 and R8.
+- Most likely cause: the small last part of the network (attention, depth probabilities, depth
+  output) was put in int8 too. The repair keeps it in float, measures the accuracy, and makes new
+  board files (`f3loc_mono_v2`): [`../int8-fix/`](../int8-fix/), ready to run.
 
 Memory and speed come from the boards (next: [`../board/`](../board/)).
