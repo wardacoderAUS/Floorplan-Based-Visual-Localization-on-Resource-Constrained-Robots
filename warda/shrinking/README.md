@@ -9,7 +9,7 @@ Dr. Hassan's order (meeting 24 Nov 2026): first check whether the current models
 | [`fit-check/microcontrollers/`](fit-check/microcontrollers/) | The same for the ESP32-P4 and GAP9 | desk estimate done |
 | [`floorplan-and-output/`](floorplan-and-output/) | What the images are matched against, and what the output is | done |
 | [`board-files/`](board-files/) | F3Loc: test images and expected outputs for the boards | done (Colab, 29 Nov) |
-| [`int8-fix/`](int8-fix/) | F3Loc: repairing the int8 model, and new board files | ready, not run yet |
+| [`int8-fix/`](int8-fix/) | F3Loc: repairing the int8 model, and new board files | done: 27 MB, 47.5 against 47.8 |
 | [`board/`](board/) | Board kit: memory and latency on the Pi 5 and the Jetsons | ready; boards are with Shams, to run after exams |
 | [`unloc-export/`](unloc-export/) | UnLoc exported to ONNX (fp32, fp16, int8) | ready, not run yet |
 

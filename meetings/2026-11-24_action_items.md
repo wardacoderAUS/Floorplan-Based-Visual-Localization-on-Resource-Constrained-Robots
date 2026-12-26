@@ -15,7 +15,7 @@ Only thesis items. (Fall detection was also discussed, but it is not part of the
 
 2. **Shrinking: start with quantization.** *(in progress)*
    - ~~For each quantized model, check memory first, then computation.~~ Tools ready: int8 F3Loc models made and their board files done ([`board-files/`](../warda/shrinking/board-files/)); the board kit measures memory first, then latency, for each one ([`board/`](../warda/shrinking/board/)); UnLoc export ready, not run yet ([`unloc-export/`](../warda/shrinking/unloc-export/)). Measurements themselves wait for the boards.
-   - Look into other ways to shrink afterwards. *(open. The first F3Loc int8 model is broken, see [`board-files/`](../warda/shrinking/board-files/); a repair is ready to run in [`int8-fix/`](../warda/shrinking/int8-fix/))*
+   - Look into other ways to shrink afterwards. *(open. F3Loc: fp16 (52 MB) and int8 (27 MB) keep the accuracy, see [`int8-fix/`](../warda/shrinking/int8-fix/). UnLoc is next)*
 
 3. ~~**Find out what the camera images are matched against: the 2D floorplan.** The input is camera images (already answered in the meeting). The open question is the floorplan itself: is it an image, or some other kind of data? Dr. Hassan mentioned that some methods use laser.~~
 

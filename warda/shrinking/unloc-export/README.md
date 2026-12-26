@@ -3,6 +3,11 @@
 UnLoc's network (Depth Anything V2 Large encoder + UnLoc's head) exported for the boards, the
 same way as the F3Loc models, so the same board kit measures both.
 
+## Why this matters
+
+UnLoc is the accurate but very large option (1.2 GB). The boards cannot run it from the authors' code.
+This makes files they can run, and shows how much memory and accuracy each smaller format costs.
+
 **How to run:** open [`UnLoc_Export_Colab.ipynb`](UnLoc_Export_Colab.ipynb) in Colab, choose a
 **T4 GPU**, then **Run all**. It reuses the zips and checkpoints from the E2 run, so nothing new
 is downloaded. It takes several hours; if Colab disconnects, Run all again and it carries on.
@@ -10,8 +15,9 @@ is downloaded. It takes several hours; if Colab disconnects, Run all again and i
 ## What it does
 
 1. **Export:** fp32 (the reference), fp16 (for the Jetson GPU), and int8. int8 is static,
-   symmetric and per-channel, calibrated on 64 training-scene images. UnLoc's small head stays in
-   float, because that is most likely what broke the first F3Loc int8 model.
+   symmetric and per-channel, calibrated on training-scene images. The best of three ways to choose
+   the ranges is kept, judged on other training images. UnLoc's small head stays in
+   float, because that is what broke the first F3Loc int8 model.
 2. **Check:** each model against UnLoc's own PyTorch network on 16 test images.
 3. **Memory:** file size and peak RAM of each model in ONNX Runtime (Colab's CPU, as a
    stand-in for the Pi 5), plus the size of the floorplan lookup per test scene.

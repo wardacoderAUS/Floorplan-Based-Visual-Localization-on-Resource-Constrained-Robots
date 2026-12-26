@@ -6,6 +6,10 @@
 - Code: authors' repository [`felix-ch/f3loc`](https://github.com/felix-ch/f3loc), pinned to commit `9e8027d9219ca505078283ebfd925580f476ab97` (31 Aug 2024, the latest).
 - Run: `gibson_v1`, 24–25 Oct 2026, Google Colab, Tesla T4.
 
+## Why this matters
+
+Everything after this is measured against F3Loc. If our run did not give the paper's numbers, we could not tell a real loss from shrinking apart from a mistake in our setup.
+
 ## Scope: Gibson instead of Structured3D
 
 The plan names the Structured3D test split. The authors release checkpoints and evaluation scripts for **Gibson only**: there is no Structured3D checkpoint or Structured3D evaluation script, and the paper reports Structured3D for one row only (monocular, single frame). Evaluating on Structured3D would require training, which E1 does not allow, and we do not have Structured3D access yet. E1 was therefore run on Gibson, as agreed with Dr. Hassan.

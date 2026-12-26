@@ -25,7 +25,7 @@ warda/
     compare_e1.py                 our numbers vs. the paper, with OK / CHECK / STOP verdicts
     results/                      results table and run details (per-frame CSVs on Drive)
     batchnorm-check/              F3Loc is about 10 points better with one setting fixed (done, confirmed)
-    short-walks/                  F3Loc on walks of 100 to 15 frames (ready, not run yet)
+    short-walks/                  F3Loc on walks of 100 to 15 frames (done)
   second-baseline/     second localization method: UnLoc (done; all 10 Table 1 numbers match the paper)
     E2_UnLoc_Gibson_Colab.ipynb   full run on Colab, with outputs
     unloc-e2-logging.patch        our changes to UnLoc's test script (per-walk logs, checks)
@@ -35,7 +35,7 @@ warda/
     fit-check/                    do the models fit? memory, then speed (Pi 5 + Jetsons; ESP32-P4 + GAP9)
     floorplan-and-output/         what images are matched against, and what the output is
     board-files/                  F3Loc test files for the boards (done in Colab)
-    int8-fix/                     repairing the F3Loc int8 model (ready, not run yet)
+    int8-fix/                     F3Loc in int8: 27 MB, accuracy kept (done)
     board/                        board kit: memory and latency on the Pi 5 and Jetsons (ready)
     unloc-export/                 UnLoc exported to ONNX fp32/fp16/int8 (ready, not run yet)
 meetings/              action items from meetings with Dr. Hassan, with links to the answers

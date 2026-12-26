@@ -4,6 +4,12 @@
 makes what the board kit needs: 32 `gibson_f` test images, the output each model must give on
 them, and `board_manifest.json`. Saved on Drive in `MyDrive/Thesis/E9/deploy/f3loc_mono_v1/`.
 
+## Why this matters
+
+These files are the answer key for the boards. Before a board's speed counts, its outputs must match
+them, so a wrong model or a wrong preprocessing step cannot give a number. Making them is also how the
+broken int8 model was found.
+
 ## Result of the run
 
 All 7 F3Loc models ran. Each gives one wall distance per 16-pixel strip of the image (40 at
@@ -32,8 +38,8 @@ on the same 32 images (`expected_mono_*.npy` on Drive):
 - No output is below 1.45 m, while about half of the fp32 outputs (49%) are. So every wall
   closer than 1.45 m is wrong by construction, and sub-metre localization is not possible with
   this model.
-- Most likely cause: the small last part of the network (attention, depth probabilities, depth
-  output) was put in int8 too. The repair keeps it in float, measures the accuracy, and makes new
-  board files (`f3loc_mono_v2`): [`../int8-fix/`](../int8-fix/), ready to run.
+- Cause, since confirmed: the small last part of the network (attention, depth probabilities, depth
+  output) was put in int8 too. The repair keeps it in float and gives R@1m 47.5. Use its new
+  board files (`f3loc_mono_v2`): [`../int8-fix/`](../int8-fix/).
 
 Memory and speed come from the boards (next: [`../board/`](../board/)).

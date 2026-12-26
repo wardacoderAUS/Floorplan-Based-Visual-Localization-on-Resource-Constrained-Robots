@@ -1,6 +1,6 @@
 # Where I stand, main findings, and the plan
 
-Status on 26 Dec 2026. How new this work is compared with published work is in
+Status on 27 Dec 2026. How new this work is compared with published work is in
 [`novelty-check.md`](novelty-check.md).
 
 ## Where I stand
@@ -11,8 +11,8 @@ Status on 26 Dec 2026. How new this work is compared with published work is in
   started, floorplan input and output representation explained). See
   [`../meetings/2026-11-24_action_items.md`](../meetings/2026-11-24_action_items.md).
 - **Shrinking without retraining: mostly done for F3Loc** (BatchNorm, fp16, smaller inputs).
-  The BatchNorm finding is confirmed with the authors' own scripts. The first int8 export is broken;
-  the repair is ready to run. UnLoc shrinking has not run yet.
+  The BatchNorm finding is confirmed with the authors' own scripts. int8 is repaired: 27 MB instead of
+  104, with no measurable loss. UnLoc shrinking has not run yet.
 - **Boards: nothing measured yet.** The board kit is ready; the boards are with Shams. The Jetson
   we have is the **Jetson Nano**, not the Orin Nano of the plan. The Orin Nano may come later, so
   its estimates stay.
@@ -25,12 +25,12 @@ Status on 26 Dec 2026. How new this work is compared with published work is in
 | F3Loc reproduction (E1): notebook, patch, comparison, results | [`baseline/`](baseline/) | done |
 | UnLoc reproduction (E2): notebook, patch, comparison, results | [`second-baseline/`](second-baseline/) | done |
 | BatchNorm check on F3Loc, with the authors' scripts | [`baseline/batchnorm-check/`](baseline/batchnorm-check/) | done (Colab, 25 Dec) |
-| F3Loc on short walks | [`baseline/short-walks/`](baseline/short-walks/) | ready, not run |
+| F3Loc on short walks | [`baseline/short-walks/`](baseline/short-walks/) | done (Colab, 26 Dec) |
 | Fit check: memory, then speed, on Pi 5, Jetson Nano and Orin Nano | [`shrinking/fit-check/pi5-jetson/`](shrinking/fit-check/pi5-jetson/) | desk estimate |
 | Fit check on ESP32-P4 and GAP9 | [`shrinking/fit-check/microcontrollers/`](shrinking/fit-check/microcontrollers/) | desk estimate |
 | What the images are matched against, and the output | [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/) | done |
 | F3Loc test files for the boards (32 images + expected outputs, 7 models) | [`shrinking/board-files/`](shrinking/board-files/) | done (Colab, 29 Nov) |
-| Repair of the F3Loc int8 model | [`shrinking/int8-fix/`](shrinking/int8-fix/) | ready, not run |
+| Repair of the F3Loc int8 model | [`shrinking/int8-fix/`](shrinking/int8-fix/) | done (Colab, 26 Dec) |
 | Board kit: memory and latency on Pi 5, Jetson Nano and Orin Nano | [`shrinking/board/`](shrinking/board/) | ready, not run on a board |
 | UnLoc export to ONNX fp32, fp16, int8 | [`shrinking/unloc-export/`](shrinking/unloc-export/) | ready, not run |
 | F3Loc shrinking notebook (steps R0 to R6) | Drive, `Thesis/E9/` | results below; to be added here |
@@ -48,8 +48,9 @@ Status on 26 Dec 2026. How new this work is compared with published work is in
 - One image alone is ambiguous (the best single-image F3Loc model puts about 45% of samples
   within 1 m), and the filter over 100 frames fixes most of that (94.6% of walks succeed). So
   on a robot the filter cannot be dropped.
-- UnLoc's strength is short walks (81.3% success at 15 frames against 28.4% for F3Loc mono, the
-  latter from the UnLoc paper), at the cost of a 305 M-parameter encoder.
+- UnLoc's strength is short walks, at the cost of a 305 M-parameter encoder. At 15 frames it succeeds
+  live on 65.3% of walks, against 39.9% for corrected F3Loc. From 50 frames on there is no clear
+  difference: [`baseline/short-walks/`](baseline/short-walks/).
 
 ### 2. F3Loc is better than its paper says (BatchNorm): confirmed
 
@@ -95,19 +96,18 @@ board test images). It judges distance partly from how big things look in pixels
 image looks farther away. Fine-tuning at the smaller size should fix this; rescaling the
 predicted depths is a cheap first test.
 
-### 5. int8 as exported is broken, not just lossy
+### 5. int8 works once the last part of the network stays in float
 
-On the 32 board test images, the 640×480 int8 model gives only 31 distinct distances. They sit
+The first export was broken. On the 32 board test images, it gives only 31 distinct distances. They sit
 on a grid of about 0.1 m (one int8 step), with gaps of up to about 0.5 m between the values
 that are used. No output is below 1.45 m, while about half of the fp32 outputs are. Mean
 difference from fp32: 0.96 m; correlation 0.52. The 320×240 int8 model gives 14 outputs of
 0.00 m. Details: [`shrinking/board-files/`](shrinking/board-files/).
 
-**Most likely cause:** the export put everything in int8, including the small last part (attention,
-probabilities, depth), which needs finer numbers. On a small stand-in network the same method fails
-in a similar way (0.69 m average error), and keeping that part in float brings the error to about
-2 cm for 0.2 MB more. Attention did more damage than the depth step. Still to confirm on the real
-model: [`shrinking/int8-fix/`](shrinking/int8-fix/).
+**Repaired (26 Dec):** int8 now gives R@1m 47.5 against 47.8 in full precision (−0.3 ± 1.2) and the same
+35 of 37 walks, in 27 MB instead of 104. The first export gives 5.8. The cause was the small last part of
+the network: attention alone in int8 gives an average distance error of 0.86 m and the depth step 0.27 m,
+against 0.03 m with that part in float. Details: [`shrinking/int8-fix/`](shrinking/int8-fix/).
 
 ### 6. Which limit hits first on each board (desk estimate)
 
@@ -131,14 +131,10 @@ ahead while the boards are with Shams.
 
 **Before the next meeting with Dr. Hassan**
 
-1. ✅ **Confirm the BatchNorm finding** with the authors' scripts: done, see finding 2. Still to do:
-   check F3Loc's GitHub issues by hand, in case someone has already reported it.
-2. **Fix int8 and finish R7 and R8:** run [`shrinking/int8-fix/`](shrinking/int8-fix/). It keeps
-   the last part in float, tests three ways of choosing the ranges on training images, shows how
-   sensitive each part is, measures accuracy and makes new board files. *Notebook ready.*
-3. **Run F3Loc on the short walks** (50, 35, 20, 15 frames): run
-   [`baseline/short-walks/`](baseline/short-walks/), after step 2 so int8 is included. Then the
-   F3Loc against UnLoc comparison is fully my own. *Notebook ready.*
+1. ✅ **Confirm the BatchNorm finding** with the authors' scripts: done, see finding 2. F3Loc's
+   GitHub issues were also searched on 26 Dec: nobody has reported it there.
+2. ✅ **Fix int8 and finish R7 and R8:** done, see [`shrinking/int8-fix/`](shrinking/int8-fix/).
+3. ✅ **Run F3Loc on the short walks:** done, see [`baseline/short-walks/`](baseline/short-walks/).
 4. **Run the UnLoc export notebook** (fp32, fp16, int8: memory and accuracy at all walk lengths).
    Rewritten so that one file works on every board: the Jetson Nano's TensorRT 8.2 could not have
    read the first version. *Notebook ready.* **Extra experiment:** UnLoc also runs its head's

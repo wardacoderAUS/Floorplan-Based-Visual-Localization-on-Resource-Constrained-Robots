@@ -8,6 +8,11 @@ Asked by Dr. Hassan on 24 Nov 2026: before shrinking, check **memory first, then
 plan names the **Jetson Orin Nano**, which may come later, so its estimates stay here too. They
 are very different boards: the Nano is roughly 10 to 60 times slower on F3Loc.
 
+## Why this matters
+
+It shows where shrinking is worth the effort. If a model already fits and is fast enough on a board,
+there is no reason to shrink it there.
+
 ## Answer
 
 - **Memory:** both models fit on the Pi 5 and the Orin Nano (8 GB each). On the Jetson Nano (4 GB), F3Loc fits easily; UnLoc is tight in fp32 and should fit in fp16.

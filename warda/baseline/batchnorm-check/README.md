@@ -4,6 +4,16 @@ F3Loc's evaluation scripts call `.eval()` only on the fusion network, so mono, m
 selection run BatchNorm in training mode. This check runs the authors' own scripts with `.eval()`
 on every network: same released weights, no training.
 
+## Why this matters
+
+- **It sets the right reference.** A shrunk model at 42 looks better than the published 36.6, but it
+  is a loss against the corrected 47.0.
+- **It is free accuracy:** about 10 points from one setting.
+- **It may save two networks.** One corrected network does about as well at 1 m as the fusion model,
+  which needs three. On a small board that is a big difference.
+
+## Result
+
 **Status: done (Colab T4, 25 Dec 2026). The finding is confirmed.** The control matched the baseline
 run (36.6). Full tables: [`results/summary.md`](results/summary.md).
 

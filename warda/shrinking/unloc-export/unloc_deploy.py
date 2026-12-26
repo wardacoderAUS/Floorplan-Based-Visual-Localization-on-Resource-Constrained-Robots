@@ -220,17 +220,19 @@ def head_nodes(path):
     return names
 
 
-def calibrate_minmax(path, calib_arrays, providers, op_types=("Conv", "MatMul", "Gemm"),
+BINS = 8192
+METHODS = {"max": "largest value", "p99.99": "99.99th percentile", "mse": "smallest rounding error"}
+
+
+def calibrate(path, calib_arrays, providers, op_types=("Conv", "MatMul", "Gemm"),
                      exclude=(), chunk_mb=1500, log=print):
-    """Symmetric min/max ranges of the activations int8 needs, computed in chunks.
+    """Largest |value| and a histogram of |value| for the activations int8 needs, in chunks.
 
     ONNX Runtime's own calibrator adds two reduce nodes per tensor to one big graph; for a
     ViT that graph needs several times the memory of the model (6 GB for ViT-S here, far more
-    for ViT-L). This gives the same numbers (per-tensor min and max over all calibration
-    images, made symmetric) by asking the plain model for a few tensors at a time.
+    for ViT-L). This asks the plain model for a few tensors at a time instead.
     """
     import onnx
-    from onnxruntime.quantization.calibrate import CalibrationMethod, TensorData, TensorsData
     m = onnx.load(path)
     m_inf = onnx.shape_inference.infer_shapes(m)
     vi = {v.name: v for v in list(m_inf.graph.value_info) + list(m_inf.graph.output) + list(m_inf.graph.input)}
@@ -254,7 +256,8 @@ def calibrate_minmax(path, calib_arrays, providers, op_types=("Conv", "MatMul", 
     if cur:
         chunks.append(cur)
     log(f"  calibration: {len(want)} tensors in {len(chunks)} passes x {len(calib_arrays)} images")
-    lo, hi = {}, {}
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    top, hist = {t: 0.0 for t in want}, {}
     tmp = path + ".calib.onnx"
     for ci, names in enumerate(chunks):
         mc = onnx.load(path)
@@ -267,34 +270,76 @@ def calibrate_minmax(path, calib_arrays, providers, op_types=("Conv", "MatMul", 
         sess = session(tmp, providers)
         outs = [o.name for o in sess.get_outputs()]
         idx = [outs.index(t) for t in names]
-        for x in calib_arrays:
-            res = sess.run(None, {"image": x})
-            for t, i in zip(names, idx):
-                v = res[i]
-                lo[t] = min(lo.get(t, np.inf), float(np.nanmin(v)))
-                hi[t] = max(hi.get(t, -np.inf), float(np.nanmax(v)))
+        for step in ("max", "hist"):
+            for x in calib_arrays:
+                res = sess.run(None, {"image": x})
+                for t, i in zip(names, idx):
+                    v = torch.from_numpy(res[i]).to(dev).abs().float()
+                    if step == "max":
+                        top[t] = max(top[t], float(v.max()))
+                    else:
+                        h = torch.histc(v, bins=BINS, min=0, max=max(top[t], 1e-6)).double().cpu().numpy()
+                        hist[t] = hist.get(t, 0) + h
         del sess
         log(f"    pass {ci + 1}/{len(chunks)} done")
     os.remove(tmp)
+    return top, hist
+
+
+def choose_ranges(top, hist, method):
+    """The range each tensor keeps in int8: its largest value, a percentile, or the range with the
+    smallest rounding + clipping error."""
+    from onnxruntime.quantization.calibrate import CalibrationMethod, TensorData, TensorsData
     data = {}
-    for t in want:
-        a = max(abs(lo[t]), abs(hi[t]))
-        data[t] = TensorData(lowest=np.array([-a], np.float32), highest=np.array([a], np.float32))
+    for t, m in top.items():
+        m = max(m, 1e-6)
+        h, width, r = hist[t], m / BINS, m
+        if method.startswith("p"):
+            r = (np.searchsorted(np.cumsum(h), float(method[1:]) / 100 * h.sum()) + 1) * width
+        elif method == "mse":
+            x = (np.arange(BINS) + 0.5) * width
+            tries = np.geomspace(0.01, 1.0, 120) * m
+            err = [float((h * (x - np.clip(np.round(x / (c / 127)), 0, 127) * (c / 127)) ** 2).sum()) for c in tries]
+            r = tries[int(np.argmin(err))]
+        r = float(min(r, m))
+        data[t] = TensorData(lowest=np.array([-r], np.float32), highest=np.array([r], np.float32))
     return TensorsData(CalibrationMethod.MinMax, data)
 
 
-def quantize_int8(src, dst, calib_arrays, providers, log=print):
-    """Static int8, QDQ format, symmetric, per-channel weights (same recipe as the F3Loc
-    ladder). Conv/MatMul/Gemm with a weight are quantized; the two attention MatMuls between
+def quantize_int8(src, dst, calib_arrays, providers, select=None, log=print):
+    """Static int8, QDQ format, symmetric, per-channel weights (same recipe as the
+    repaired F3Loc model). With `select` (other training images), three ways of choosing the ranges
+    are tried and the one with the smallest distance error on them is kept. Conv/MatMul/Gemm with a weight are quantized; the two attention MatMuls between
     activations stay in float (standard for ViTs; int8 there costs accuracy), and so does the head
     after the last convolution. Returns (number of MatMuls left in float, number of
-    QuantizeLinear nodes)."""
-    import inspect
-    from onnxruntime.quantization import CalibrationMethod, QuantFormat, QuantType, quantize_static
+    QuantizeLinear nodes, {method: average distance error in metres})."""
     import onnx
     matmuls = {n.name for n in onnx.load(src, load_external_data=False).graph.node if n.op_type in ("MatMul", "Gemm")}
     excl = sorted(set(activation_matmuls(src)) | (set(head_nodes(src)) & matmuls))
-    ranges = calibrate_minmax(src, calib_arrays, providers, exclude=set(excl), log=log)
+    top, hist = calibrate(src, calib_arrays, providers, exclude=set(excl), log=log)
+
+    def write(method, path):
+        _write_int8(src, path, choose_ranges(top, hist, method), excl)
+    scores = {}
+    if select:
+        run = lambda p: (lambda s: np.stack([s.run(None, {"image": x})[0][0] for x in select]))(session(p, providers))
+        ref = run(src)
+        for method in METHODS:
+            write(method, dst + ".try.onnx")
+            scores[method] = float(np.abs(run(dst + ".try.onnx") - ref).mean())
+            log(f"    ranges by {METHODS[method]}: average distance error {scores[method]:.3f} m")
+        os.remove(dst + ".try.onnx")
+    write(min(scores, key=scores.get) if scores else "max", dst + ".part")
+    os.replace(dst + ".part", dst)
+    n_q = sum(n.op_type == "QuantizeLinear" for n in onnx.load(dst, load_external_data=False).graph.node)
+    assert n_q > 0, "int8 model has no QuantizeLinear nodes: calibration ranges did not match"
+    return len(excl), n_q, scores
+
+
+def _write_int8(src, dst, ranges, excl):
+    import inspect
+    import onnx
+    from onnxruntime.quantization import CalibrationMethod, QuantFormat, QuantType, quantize_static
     kw = dict(quant_format=QuantFormat.QDQ, per_channel=True,
               activation_type=QuantType.QInt8, weight_type=QuantType.QInt8,
               op_types_to_quantize=["Conv", "MatMul", "Gemm"], nodes_to_exclude=excl,
@@ -312,9 +357,6 @@ def quantize_int8(src, dst, calib_arrays, providers, log=print):
                          [], excl, ["Conv", "MatMul", "Gemm"], kw["extra_options"])
         q.quantize_model()
         q.model.save_model_to_file(dst, False)
-    n_q = sum(n.op_type == "QuantizeLinear" for n in onnx.load(dst, load_external_data=False).graph.node)
-    assert n_q > 0, "int8 model has no QuantizeLinear nodes: calibration ranges did not match"
-    return len(excl), n_q
 
 
 def session(path, providers):

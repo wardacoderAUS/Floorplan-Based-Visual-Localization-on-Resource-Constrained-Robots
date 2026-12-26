@@ -6,6 +6,11 @@ the plan, where memory is the constraint. Same order as before: **memory first, 
 
 **Status: desk estimate (29 Nov 2026), not measured on the boards.**
 
+## Why this matters
+
+It shows how far the models have to shrink. Making numbers smaller gives 4 times at most, so these
+boards need a small, newly trained network.
+
 ## Answer
 
 - **Memory: neither model fits on either microcontroller, even at int8.** F3Loc needs about

@@ -51,12 +51,13 @@ Done (Colab, or desk estimate where stated):
 2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, confirmed with the authors' own
    scripts. R@1m 36.6 → 47.0 on Gibson(f) (47.8 with re-estimated statistics) and 33.6 → 43.5 on
    Gibson(g); 33 → 35 of 37 walks. One corrected network does about as well at 1 m as the paper's
-   released fusion model, which uses three. Short walks still to run.
+   released fusion model, which uses three. On short walks it adds
+   about 12 points at 15 frames (28.4 → 39.9% of 268 walks).
 3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, 35 of 37 walks, 52 MB);
    smaller inputs collapse without retraining because depths are over-estimated about 1.6×
    at 320×240; the exported int8 model outputs only 31 distinct distances, none below 1.45 m
-   ([`shrinking/board-files/`](shrinking/board-files/)); a repair is ready to run
-   ([`shrinking/int8-fix/`](shrinking/int8-fix/)).
+   ([`shrinking/board-files/`](shrinking/board-files/)). Repaired by keeping the last
+   part of the network in float: 47.5 at 27 MB ([`shrinking/int8-fix/`](shrinking/int8-fix/)).
 4. **Memory-then-speed fit check on four boards (desk estimate):** Pi 5 and Jetson limited by
    speed; ESP32-P4 and GAP9 by memory first; the floorplan lookup counted in the budget
    ([`shrinking/fit-check/`](shrinking/fit-check/)).
@@ -76,7 +77,7 @@ Planned, inshaAllah:
 | Risk | How to handle it |
 |---|---|
 | Floorplan localization already runs on GAP9 [12, 13] | Cite both; state the difference (camera-only learned network vs. ToF range sensors and annotated plans) |
-| The BatchNorm issue may already be reported | F3Loc's GitHub issues could not be read automatically; read them by hand. The effect itself is confirmed with the authors' scripts |
+| The BatchNorm issue may already be reported | F3Loc's GitHub issues searched by hand on 26 Dec 2026: nothing for "batchnorm"; the six issues found for "eval", "reproduce" and "accuracy" (#4, #5, #6, #13, #15, #16) do not mention it. Search again before submission. The effect itself is confirmed with the authors' scripts |
 | The BatchNorm result may depend on library versions | Checked: versions recorded, the mode set and verified both ways, and the released mode still gives 36.6 |
 | Anytime alone is not new | Frame it as a deadline contract with per-board curves |
 | Hardware claims are still estimates | Run the board kit on the Pi 5 and Jetson first (no retraining needed) |
