@@ -13,7 +13,7 @@ Status on 27 Dec 2026. How new this work is compared with published work is in
 - **Shrinking without retraining: mostly done for F3Loc** (BatchNorm, fp16, smaller inputs).
   The BatchNorm finding is confirmed with the authors' own scripts. int8 is repaired: 27 MB instead of
   104, with no measurable loss. UnLoc shrinking has not run yet.
-- **Boards: nothing measured yet.** The board kit is ready; the boards are with Shams. The Jetson
+- **Boards: nothing measured yet.** The board kit is ready, to run after exams. The Jetson
   we have is the **Jetson Nano**, not the Orin Nano of the plan. The Orin Nano may come later, so
   its estimates stay.
 - **Retraining (small backbones) and the anytime version: not started.**
@@ -127,7 +127,7 @@ so it also has to be made smaller there.
 ## Plan
 
 In order; each step says what it needs. Steps 1 to 6 need only Colab and Drive, so they can go
-ahead while the boards are with Shams.
+ahead before the board runs.
 
 **Before the next meeting with Dr. Hassan**
 
@@ -142,7 +142,7 @@ ahead while the boards are with Shams.
 5. **Test the cheap fix for small inputs:** rescale the 480×360 and 320×240 depths and re-score.
 6. **Add the F3Loc shrinking notebook and its R0 to R8 results** to [`shrinking/`](shrinking/).
 
-**Board runs, with Shams**
+**Board runs**
 
 7. **Pi 5 and Jetson Nano: memory first, then latency** (p50, p99, p99.9, max over at least 2,000
    frames) for F3Loc (fp32, fp16, and fixed int8 on the Pi 5), then UnLoc. The kit has only been tested with
@@ -159,9 +159,9 @@ ahead while the boards are with Shams.
 11. **Make the floorplan lookup small** (fp16, int8, or computed from a vector floorplan) and
     measure the accuracy cost.
 
-**Joint work and the anytime version, inshaAllah**
+**Microcontrollers and the anytime version, inshaAllah**
 
-12. **Hand the small models and their sizes to Shams** for the ESP32-P4 and GAP9 ports, and use
+12. **Use the small models and their sizes** for the ESP32-P4 and GAP9 ports, and use
     the timing harness for whole-pipeline numbers (network, matching and filter together).
     Network-only numbers from my board kit and whole-program numbers from the harness stay
     separate.

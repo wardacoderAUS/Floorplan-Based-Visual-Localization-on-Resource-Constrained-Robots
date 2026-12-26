@@ -94,7 +94,7 @@ Effective int8 speed, scaled from published measurements:
    MobileNetV3-Large with tiling) at a smaller input, int8. Distilling from F3Loc or UnLoc is
    one way to do this.
 3. The floorplan lookup also has to be made small for these boards.
-4. These sizes are what Shams needs for the ports (E10, E11).
+4. These sizes are what the ports to these boards need (E10, E11).
 
 ## Sources
 
