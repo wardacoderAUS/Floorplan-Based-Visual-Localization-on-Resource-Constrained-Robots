@@ -14,13 +14,15 @@ boards need a small, newly trained network.
 ## Answer
 
 - **Memory: neither model fits on either microcontroller, even at int8.** F3Loc needs about
-  37 MB at int8 and UnLoc about 0.3 GB. The fast on-chip memory is 0.77 MB (ESP32-P4) and 1.5 MB
+  37 MB at int8 and UnLoc about 0.4 GB. The fast on-chip memory is 0.77 MB (ESP32-P4) and 1.5 MB
   (GAP9).
-- **Quantization alone is not enough here.** It makes the models 4× smaller; they would need to
-  be 25–50× smaller (F3Loc) or 300–500× smaller (UnLoc).
+- **Quantization alone is not enough here.** It makes the models 4× smaller; after that they
+  are still 25–50× (F3Loc) or 300–500× (UnLoc) too big for the fast memory.
 - **What can fit:** a much smaller backbone (MobileNetV3-Small) at a smaller input
   (320×240), int8. That is about 0.3 MB of weights. It needs **retraining**: smaller inputs
-  without retraining already collapsed accuracy (R@1m 8.7 at 320×240, from E9).
+  without retraining already collapsed accuracy (R@1m 8.7 at 320×240, 8.8 in int8).
+- **int8 itself works:** it keeps F3Loc's accuracy (47.5 against 47.8, [`int8-fix/`](../../int8-fix/)).
+  So size is the problem here, not accuracy.
 - **Speed:** the full-size models would take seconds to minutes per image. The small backbones
   take roughly 10–150 ms.
 
@@ -81,7 +83,8 @@ Effective int8 speed, scaled from published measurements:
 | MobileNetV3-Small | 640×480 | 0.34 | ~0.14 s | ~42 ms |
 | MobileNetV3-Small | 320×240 | 0.08 | ~32 ms | ~10 ms |
 
-- The full-size rows are hypothetical: those models don't fit in memory.
+- The full-size rows are hypothetical: those models don't fit in memory. Reading the weights piece by
+  piece from flash is not counted here; even then, these times would be the minimum.
 - These are optimistic. Thin layers like MobileNet's usually reach fewer MACs per cycle than
   the benchmark networks, and data moving to and from slower memory adds time. That is exactly
   what the thesis measures.

@@ -17,6 +17,7 @@ shams/
     reproducibility/     scripts and procedure to repeat every experiment
     orbslam3/            ORB-SLAM3 with harness checkpoints: patch, build and run scripts
 warda/
+  README.md            start here: the main finding, results so far, and what is in each folder
   plan.md              where the work stands, main findings, and the next steps
   novelty-check.md     what is new compared with published work
   baseline/            F3Loc reproduction (done; all 26 paper numbers within 0.1 pt)

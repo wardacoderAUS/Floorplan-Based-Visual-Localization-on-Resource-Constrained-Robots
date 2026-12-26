@@ -38,6 +38,13 @@ Status on 27 Dec 2026. How new this work is compared with published work is in
 
 ## Main findings so far
 
+**The main one: int8 keeps F3Loc's accuracy (47.5 against 47.8), but it is not enough for the
+microcontrollers.** It makes the network 4 times smaller, and it is still 25 to 50 times too big for the
+ESP32-P4 and GAP9.
+Smaller images without retraining lose the accuracy (8.8 at 320×240) and still do not fit. So a much
+smaller network has to be trained, which is the reason for steps 9 to 11. It comes from findings 4, 5
+and 6 below; the memory part is a desk estimate. Summary: [`README.md`](README.md).
+
 ### 1. Both baselines reproduce exactly
 
 - **F3Loc:** 26 of 26 paper numbers within 0.1 points (Gibson, Tables 1 to 3), with no dropped
@@ -119,7 +126,7 @@ against 0.03 m with that part in float. Details: [`shrinking/int8-fix/`](shrinki
 | ESP32-P4 | F3Loc needs ~37 MB at int8, 0.77 MB fast memory | seconds even if it fit | memory first |
 | GAP9 | 1.5 MB L2 | seconds even if it fit | memory first |
 
-Quantization gives 4×; F3Loc needs 25 to 50× to fit a microcontroller. Only a small backbone
+Quantization gives 4×; after it, F3Loc is still 25 to 50× too big for a microcontroller. Only a small backbone
 fits (for example MobileNetV3-Small at 320×240, int8, about 0.8 MB), and it needs training. The
 floorplan lookup table (wall distances every 10 cm and 10°, float32) is several MB per scene,
 so it also has to be made smaller there.

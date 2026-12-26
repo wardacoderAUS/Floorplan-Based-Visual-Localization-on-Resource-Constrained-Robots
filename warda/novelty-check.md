@@ -60,7 +60,9 @@ Done (Colab, or desk estimate where stated):
    part of the network in float: 47.5 at 27 MB ([`shrinking/int8-fix/`](shrinking/int8-fix/)).
 4. **Memory-then-speed fit check on four boards (desk estimate):** Pi 5 and Jetson limited by
    speed; ESP32-P4 and GAP9 by memory first; the floorplan lookup counted in the budget
-   ([`shrinking/fit-check/`](shrinking/fit-check/)).
+   ([`shrinking/fit-check/`](shrinking/fit-check/)). With 3, this shows why retraining is needed:
+   int8 keeps the accuracy but gives only 4×, and the model is still 25 to 50× too big for the
+   microcontrollers.
 
 Planned, inshaAllah:
 
