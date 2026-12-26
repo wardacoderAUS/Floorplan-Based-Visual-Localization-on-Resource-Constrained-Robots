@@ -1,6 +1,6 @@
 # Action items: meeting with Dr. Hassan, 24 Nov 2026
 
-Only thesis items. (Fall detection was also discussed, but it is not part of the thesis.)
+Only thesis items.
 
 ## Warda
 
