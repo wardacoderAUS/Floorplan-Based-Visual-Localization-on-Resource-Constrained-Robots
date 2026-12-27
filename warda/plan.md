@@ -38,9 +38,10 @@ Status on 27 Dec 2026. How new this work is compared with published work is in
 
 ## Main findings so far
 
-**The main one: int8 keeps F3Loc's accuracy (47.5 against 47.8), but it is not enough for the
-microcontrollers.** It makes the network 4 times smaller, and it is still 25 to 50 times too big for the
-ESP32-P4 and GAP9.
+**The main one: int8 keeps F3Loc's accuracy, but it is not enough for the microcontrollers.** The
+position is correct on 94.6% of 100-photo walks with and without int8 (83.3 against 85.9% at 50 photos,
+40.3 against 39.9% at 15), and from one photo 47.5 against 47.8%.
+It makes the network 4 times smaller, and it is still 25 to 50 times too big for the ESP32-P4 and GAP9.
 Smaller images without retraining lose the accuracy (8.8 at 320×240) and still do not fit. So a much
 smaller network has to be trained, which is the reason for steps 9 to 11. It comes from findings 4, 5
 and 6 below; the memory part is a desk estimate. Summary: [`README.md`](README.md).

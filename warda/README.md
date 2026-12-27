@@ -13,19 +13,34 @@ question is how far they can shrink before the robot gets lost.
 
 We started with F3Loc as its authors released it and made it smaller step by step:
 
-| Version of the network | File size | Memory while running | Correct position from one photo | Correct position after a walk | Fits ESP32-P4? (0.77 MB) | Fits GAP9? (1.5 MB) |
-|---|---|---|---|---|---|---|
-| 1. Original, as released (fp32) | 104 MB | ~148 MB | 36.6% | 33 of 37 | ~190× too big | ~100× too big |
-| 2. One setting corrected (fp32) | 104 MB | ~148 MB | 47.8% | 35 of 37 | ~190× too big | ~100× too big |
-| 3. fp16 | 52 MB | ~74 MB | 47.7% | 35 of 37 | ~96× too big | ~49× too big |
-| **4. int8** | **27 MB** | **~37 MB** | **47.5%** | **35 of 37** | **~48× too big** | **~25× too big** |
-| 5. int8 with smaller images (320×240) | 27 MB | ~29 MB | 8.8% | 6 of 37 | ~38× too big | ~19× too big |
-| **Next: a new small network, trained** (MobileNetV3-Small, 320×240, int8) | ~0.3 MB | ~0.8 MB | not known yet | not known yet | just over | fits |
+**Accuracy: how often the position is correct (less than 1 m from the true one)**
 
-- **From step 2 to step 4, F3Loc gets 4 times smaller with no measurable loss** of accuracy.
+| Version of the network | File size | After a 100-photo walk | After a 50-photo walk | After a 15-photo walk | From one photo |
+|---|---|---|---|---|---|
+| 1. Original, as released (fp32) | 104 MB | 89.2% | 70.5% | 28.4% | 36.6% |
+| 2. One setting corrected (fp32) | 104 MB | 94.6% | 85.9% | 39.9% | 47.8% |
+| 3. fp16 | 52 MB | 94.6% | not tested | not tested | 47.7% |
+| **4. int8** | **27 MB** | **94.6%** | **83.3%** | **40.3%** | **47.5%** |
+| 5. int8 with smaller images (320×240) | 27 MB | 16.2% | not tested | not tested | 8.8% |
+| *UnLoc, for comparison* | *1.2 GB* | *97.3%* | *92.3%* | *65.3%* | *not compared here* |
+
+**Size: does it fit the microcontrollers?**
+
+| Version of the network | Memory while running | Fits ESP32-P4? (0.77 MB) | Fits GAP9? (1.5 MB) |
+|---|---|---|---|
+| 1 and 2. Original and corrected (fp32) | ~148 MB | ~190× too big | ~100× too big |
+| 3. fp16 | ~74 MB | ~96× too big | ~49× too big |
+| **4. int8** | **~37 MB** | **~48× too big** | **~25× too big** |
+| 5. int8 with smaller images | ~29 MB | ~38× too big | ~19× too big |
+| **Next: a new small network, trained** (MobileNetV3-Small, 320×240, int8) | ~0.8 MB | just over | fits |
+
+- **From version 2 to version 4, F3Loc gets 4 times smaller with no measurable loss** of accuracy, on walks
+  and on single photos. At 50 photos the difference is 2 walks out of 78, too few to call a loss.
 - **Even then it is still 25 to 50 times too big** for the two microcontrollers. The 27 MB file alone is
   already far bigger than their fast memory.
-- **Step 5 shows that smaller images are not the way out** without retraining.
+- **Version 5 shows that smaller images are not the way out** without retraining.
+- **Short walks are the weak point.** After 15 photos F3Loc is correct on 40% of walks, and the much bigger
+  UnLoc on 65%. A new small network should close part of that gap, not only be small.
 
 ### What the columns mean
 
@@ -37,12 +52,14 @@ position with the true one.
   two things: the network itself, and the results each layer passes on to the next one. For int8 that is
   about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. The floorplan table is
   extra and not counted here.
-- **Correct position from one photo:** the robot takes one photo and estimates where it is. It counts as
-  correct if the estimate is less than 1 m from the robot's true position. 47.5% means it is correct for
-  about 47 of every 100 photos. This is hard, because many rooms look alike.
-- **Correct position after a walk:** the robot takes 100 photos while moving and combines them. A walk
-  counts as correct if all of its last 10 estimated positions are less than 1 m from the true ones. This is
-  easier, because each photo adds a clue.
+- **After a walk:** the robot takes 100, 50 or 15 photos while moving and combines them. A walk counts as
+  correct if all of its last 10 estimated positions are less than 1 m from the true ones. This is the closest
+  to how a real robot works. There are 37 walks of 100 photos, 78 of 50 and 268 of 15.
+- **From one photo:** the robot takes one photo and estimates where it is. This is hard, because many rooms
+  look alike, so even the good versions are right only about half the time. It tests the network alone, on
+  2,007 photos, so it is the best place to see a small loss from shrinking.
+- **UnLoc** is shown without its final step, which looks back over the finished walk. A moving robot cannot
+  do that.
 - **Fits ESP32-P4? / Fits GAP9?:** memory while running divided by the board's fast on-chip memory. For int8
   on GAP9: 37 / 1.5 = about 25 times too big. To fit, it has to be 1 or less.
 - **fp32, fp16, int8:** how each number in the network is stored: in 4, 2 or 1 bytes. Fewer bytes make a
