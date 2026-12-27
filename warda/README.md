@@ -3,7 +3,7 @@
 This part of the project: finding where a robot is from its camera and a building floorplan, and making
 the networks that do it small enough for small boards, without losing accuracy.
 
-## Why this matters
+## Big networks, small robots
 
 GPS does not work well indoors, but most buildings have a floorplan. The best methods that use one run on
 large GPUs. A small robot has far less memory and computing power, so the networks have to shrink. The
@@ -13,7 +13,7 @@ question is how far they can shrink before the robot gets lost.
 
 We started with F3Loc as its authors released it and made it smaller step by step:
 
-| Step | Network file | Memory while running | Images within 1 m | Walks that succeed | ESP32-P4 (0.77 MB fast memory) | GAP9 (1.5 MB) |
+| Version of the network | File size | Memory while running | Correct position from one photo | Correct position after a walk | Fits ESP32-P4? (0.77 MB) | Fits GAP9? (1.5 MB) |
 |---|---|---|---|---|---|---|
 | 1. Original, as released (fp32) | 104 MB | ~148 MB | 36.6% | 33 of 37 | ~190× too big | ~100× too big |
 | 2. One setting corrected (fp32) | 104 MB | ~148 MB | 47.8% | 35 of 37 | ~190× too big | ~100× too big |
@@ -27,11 +27,30 @@ We started with F3Loc as its authors released it and made it smaller step by ste
   already far bigger than their fast memory.
 - **Step 5 shows that smaller images are not the way out** without retraining.
 
-*Memory while running* = the network plus the space that holds the image as it passes through the layers.
-*Images* = single images placed within 1 m. *Walks* = walks of 100 frames whose last 10 positions are all
-within 1 m. Tested on Gibson (simulated homes), on Colab.
+### What the columns mean
 
-On each board, int8 F3Loc looks like this:
+The robot takes a photo, and the method answers with a **position on the floorplan**. We compare that
+position with the true one.
+
+- **File size:** how big the saved network is.
+- **Memory while running:** how much memory the board needs while the network works on one photo. It holds
+  two things: the network itself, and the results each layer passes on to the next one. For int8 that is
+  about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. The floorplan table is
+  extra and not counted here.
+- **Correct position from one photo:** the robot takes one photo and estimates where it is. It counts as
+  correct if the estimate is less than 1 m from the robot's true position. 47.5% means it is correct for
+  about 47 of every 100 photos. This is hard, because many rooms look alike.
+- **Correct position after a walk:** the robot takes 100 photos while moving and combines them. A walk
+  counts as correct if all of its last 10 estimated positions are less than 1 m from the true ones. This is
+  easier, because each photo adds a clue.
+- **Fits ESP32-P4? / Fits GAP9?:** memory while running divided by the board's fast on-chip memory. For int8
+  on GAP9: 37 / 1.5 = about 25 times too big. To fit, it has to be 1 or less.
+- **fp32, fp16, int8:** how each number in the network is stored: in 4, 2 or 1 bytes. Fewer bytes make a
+  smaller network, but the numbers are less exact.
+
+The test photos and walks come from Gibson, a set of simulated homes.
+
+### Does int8 F3Loc fit each board?
 
 | Board | Memory | Does int8 F3Loc fit? | What limits this board |
 |---|---|---|---|

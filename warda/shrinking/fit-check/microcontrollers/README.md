@@ -6,9 +6,9 @@ the plan, where memory is the constraint. Same order as before: **memory first, 
 
 **Status: desk estimate (29 Nov 2026), not measured on the boards.**
 
-## Why this matters
+## How small do the models have to be?
 
-It shows how far the models have to shrink. Making numbers smaller gives 4 times at most, so these
+This check shows how far the models have to shrink. Making numbers smaller gives 4 times at most, so these
 boards need a small, newly trained network.
 
 ## Answer

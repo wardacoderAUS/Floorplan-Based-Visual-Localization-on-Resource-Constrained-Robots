@@ -3,11 +3,12 @@
 How many frames does F3Loc need before it knows where it is, compared with UnLoc? Walk lengths of
 100, 50, 35, 20 and 15 frames, on the same `gibson_t` walks as the UnLoc run.
 
-## Why this matters
+## Why test shorter walks?
 
 - **It is closer to real use.** A robot that needs 100 images before it knows where it is is not very
   useful.
-- **It is where UnLoc is strongest:** 81% at 15 frames against 28% for F3Loc mono in the UnLoc paper.
+- **It is where UnLoc is strongest:** 81% at 15 frames (65% without its post-processing) against 28% for F3Loc mono in the
+  UnLoc paper.
   But that F3Loc is the uncorrected one. This run shows the real gap, and so whether the small F3Loc
   is good enough or the much bigger UnLoc is needed.
 - **It is a stronger test of int8:** 268 walks of 15 frames instead of 37 of 100, so small losses show.

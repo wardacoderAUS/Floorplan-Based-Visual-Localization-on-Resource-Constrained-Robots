@@ -6,7 +6,7 @@
 - Code: authors' repository [`felix-ch/f3loc`](https://github.com/felix-ch/f3loc), pinned to commit `9e8027d9219ca505078283ebfd925580f476ab97` (31 Aug 2024, the latest).
 - Run: `gibson_v1`, 24–25 Oct 2026, Google Colab, Tesla T4.
 
-## Why this matters
+## Why we reproduced F3Loc first
 
 Everything after this is measured against F3Loc. If our run did not give the paper's numbers, we could not tell a real loss from shrinking apart from a mistake in our setup.
 

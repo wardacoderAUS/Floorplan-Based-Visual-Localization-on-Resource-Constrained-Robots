@@ -3,7 +3,7 @@
 Answers to points 3 and 4 of the meeting on 24 Nov 2026. From F3Loc's and UnLoc's code and the
 Gibson data we ran (E1, E2).
 
-## Why this matters
+## The floorplan takes memory too
 
 The floorplan table is part of what a board has to hold and read, not only the network. On the
 microcontrollers it is too big for the fast memory by itself, so it has to shrink too.

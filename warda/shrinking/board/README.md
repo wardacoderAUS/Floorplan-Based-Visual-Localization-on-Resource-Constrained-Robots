@@ -4,7 +4,7 @@ Measures the networks (F3Loc and UnLoc) on the boards: **memory first, then late
 the plan's Appendix C: fixed clocks or power mode, pinned cores, `SCHED_FIFO`, warm-up until the
 temperature stops rising, at least 2000 frames, and p50 / p99 / p99.9 / max (never a mean).
 
-## Why this matters
+## From estimates to real measurements
 
 The speeds so far are estimates. The thesis asks whether memory or computing speed limits each board,
 and only measurements can answer that.

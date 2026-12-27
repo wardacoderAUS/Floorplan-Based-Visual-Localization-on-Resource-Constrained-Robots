@@ -2,7 +2,7 @@
 
 UnLoc (Wüest et al., ICLR 2026), run from the authors' code with their released Gibson checkpoint, on the same `gibson_t` test walks as our F3Loc run. Nothing is trained. Approved by Dr. Hassan on 29 Oct 2026 in place of LASER, which has no public code.
 
-## Why this matters
+## Why a second baseline?
 
 UnLoc is newer and much better on short walks, but its network is about 12 times bigger than
 F3Loc's. Having both lets the thesis ask how much accuracy the extra size buys, and what a small

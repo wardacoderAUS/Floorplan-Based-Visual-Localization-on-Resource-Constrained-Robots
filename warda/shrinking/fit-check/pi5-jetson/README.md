@@ -8,9 +8,9 @@ Asked by Dr. Hassan on 24 Nov 2026: before shrinking, check **memory first, then
 plan names the **Jetson Orin Nano**, which may come later, so its estimates stay here too. They
 are very different boards: the Nano is roughly 10 to 60 times slower on F3Loc.
 
-## Why this matters
+## Is shrinking needed on these boards?
 
-It shows where shrinking is worth the effort. If a model already fits and is fast enough on a board,
+This check shows where shrinking is worth the effort. If a model already fits and is fast enough on a board,
 there is no reason to shrink it there.
 
 ## Answer

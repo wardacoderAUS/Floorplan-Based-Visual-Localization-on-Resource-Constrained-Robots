@@ -3,7 +3,7 @@
 UnLoc's network (Depth Anything V2 Large encoder + UnLoc's head) exported for the boards, the
 same way as the F3Loc models, so the same board kit measures both.
 
-## Why this matters
+## Getting UnLoc ready for the boards
 
 UnLoc is the accurate but very large option (1.2 GB). The boards cannot run it from the authors' code.
 This makes files they can run, and shows how much memory and accuracy each smaller format costs.

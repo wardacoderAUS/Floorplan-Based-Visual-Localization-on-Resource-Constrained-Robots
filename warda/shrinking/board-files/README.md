@@ -4,7 +4,7 @@
 makes what the board kit needs: 32 `gibson_f` test images, the output each model must give on
 them, and `board_manifest.json`. Saved on Drive in `MyDrive/Thesis/E9/deploy/f3loc_mono_v1/`.
 
-## Why this matters
+## Check the answers before the speed
 
 These files are the answer key for the boards. Before a board's speed counts, its outputs must match
 them, so a wrong model or a wrong preprocessing step cannot give a number. Making them is also how the

@@ -4,7 +4,7 @@ The first int8 export was broken: about 30 different outputs, no wall closer tha
 the whole network in int8, including the small last part (attention, probabilities, depth), which
 needs finer numbers.
 
-## Why this matters
+## Why int8 has to work
 
 - **Size and speed.** int8 makes F3Loc 4 times smaller, and an estimated 4 times faster on the Pi 5.
 - **The microcontrollers need it.** The ESP32-P4 and GAP9 can only run small int8 networks, so int8 has
