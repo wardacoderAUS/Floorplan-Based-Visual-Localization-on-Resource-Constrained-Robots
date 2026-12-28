@@ -59,7 +59,7 @@ can run a layer in slices, which lowers this part.
   (~0.5 GB).
 - **The floorplan lookup also needs memory.** The matching step uses a precomputed table of
   wall distances (`desdf`: every 10 cm × every 10°, float32), plus a probability volume of the
-  same size for the filter. That is several MB per scene, also too big for on-chip memory. The
+  same size for the filter. That is 0.7 to 4.1 MB for each of the nine test scenes, plus the filter, also too big for on-chip memory. The
   UnLoc notebook prints the exact size per test scene (`memory.md`). On a microcontroller this
   table would go in PSRAM or flash, or be stored smaller (int8 or fp16), or be computed from the
   floorplan itself, which the plan says is only kilobytes.

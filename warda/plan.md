@@ -1,6 +1,6 @@
 # Where I stand, main findings, and the plan
 
-Status on 27 Dec 2026. How new this work is compared with published work is in
+Status on 28 Dec 2026. How new this work is compared with published work is in
 [`novelty-check.md`](novelty-check.md).
 
 ## Where I stand
@@ -12,7 +12,8 @@ Status on 27 Dec 2026. How new this work is compared with published work is in
   [`../meetings/2026-11-24_action_items.md`](../meetings/2026-11-24_action_items.md).
 - **Shrinking without retraining: mostly done for F3Loc** (BatchNorm, fp16, smaller inputs).
   The BatchNorm finding is confirmed with the authors' own scripts. int8 is repaired: 27 MB instead of
-  104, with no measurable loss. UnLoc shrinking has not run yet.
+  104, with no measurable loss. UnLoc in int8 is 315 MB instead of 1.2 GB and loses 0 to 3 points on
+  walks so far. Its fp16 version failed; a fix is ready to test.
 - **Boards: nothing measured yet.** The board kit is ready, to run after exams. The Jetson
   we have is the **Jetson Nano**, not the Orin Nano of the plan. The Orin Nano may come later, so
   its estimates stay.
@@ -32,7 +33,7 @@ Status on 27 Dec 2026. How new this work is compared with published work is in
 | F3Loc test files for the boards (32 images + expected outputs, 7 models) | [`shrinking/board-files/`](shrinking/board-files/) | done (Colab, 29 Nov) |
 | Repair of the F3Loc int8 model | [`shrinking/int8-fix/`](shrinking/int8-fix/) | done (Colab, 26 Dec) |
 | Board kit: memory and latency on Pi 5, Jetson Nano and Orin Nano | [`shrinking/board/`](shrinking/board/) | ready, not run on a board |
-| UnLoc export to ONNX fp32, fp16, int8 | [`shrinking/unloc-export/`](shrinking/unloc-export/) | ready, not run |
+| UnLoc export to ONNX fp32, fp16, int8 | [`shrinking/unloc-export/`](shrinking/unloc-export/) | fp32 done, int8 almost done, fp16 to be tested |
 | F3Loc shrinking notebook (steps R0 to R6) | Drive, `Thesis/E9/` | results below; to be added here |
 | Novelty check | [`novelty-check.md`](novelty-check.md) | done |
 
@@ -117,6 +118,14 @@ difference from fp32: 0.96 m; correlation 0.52. The 320×240 int8 model gives 14
 the network: attention alone in int8 gives an average distance error of 0.86 m and the depth step 0.27 m,
 against 0.03 m with that part in float. Details: [`shrinking/int8-fix/`](shrinking/int8-fix/).
 
+**UnLoc in int8 (28 Dec):** 315 MB instead of 1.2 GB. Without post-processing, 97.3 / 91.0 / 85.6 / 68.0% of
+walks at 100 / 50 / 35 / 20 frames, against 97.3 / 92.3 / 88.3 / 70.5 in fp32. From one photo it drops from
+64.7 to 58.0%, so UnLoc is more sensitive to int8 than F3Loc. 15 frames is still to run.
+
+**UnLoc in fp16:** the first version gave no valid numbers on the GPU, most likely because two sums in its head
+are too big for fp16. The fix still has to be tested on a GPU. Details:
+[`shrinking/unloc-export/`](shrinking/unloc-export/).
+
 ### 6. Which limit hits first on each board (desk estimate)
 
 | Board | Memory | Speed | Limit |
@@ -129,7 +138,7 @@ against 0.03 m with that part in float. Details: [`shrinking/int8-fix/`](shrinki
 
 Quantization gives 4×; after it, F3Loc is still 25 to 50× too big for a microcontroller. Only a small backbone
 fits (for example MobileNetV3-Small at 320×240, int8, about 0.8 MB), and it needs training. The
-floorplan lookup table (wall distances every 10 cm and 10°, float32) is several MB per scene,
+floorplan lookup table (wall distances every 10 cm and 10°, float32) is 0.7 to 4.1 MB per test scene,
 so it also has to be made smaller there.
 
 ## Plan
@@ -145,7 +154,8 @@ ahead before the board runs.
 3. ✅ **Run F3Loc on the short walks:** done, see [`baseline/short-walks/`](baseline/short-walks/).
 4. **Run the UnLoc export notebook** (fp32, fp16, int8: memory and accuracy at all walk lengths).
    Rewritten so that one file works on every board: the Jetson Nano's TensorRT 8.2 could not have
-   read the first version. *Notebook ready.* **Extra experiment:** UnLoc also runs its head's
+   read the first version. *fp32 done, int8 done except 15-frame walks. Left: that and fp16, about 1.5 hours
+   of GPU (estimate).* **Extra experiment:** UnLoc also runs its head's
    BatchNorm in training mode, so test evaluation mode there too.
 5. **Test the cheap fix for small inputs:** rescale the 480×360 and 320×240 depths and re-score.
 6. **Add the F3Loc shrinking notebook and its R0 to R8 results** to [`shrinking/`](shrinking/).
@@ -189,4 +199,4 @@ ahead before the board runs.
 - Can shrinking move on to retraining, since without retraining it stops at fp16 and int8?
 
 Answered: is there GPU access beyond Colab for training? Yes, I have an account on the AUS HPC
-cluster (GPU type and time limits still to be checked).
+cluster. Logging in is in progress; GPU type and time limits still to be checked.

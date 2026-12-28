@@ -23,6 +23,7 @@ We started with F3Loc as its authors released it and made it smaller step by ste
 | **4. int8** | **27 MB** | **94.6%** | **83.3%** | **40.3%** | **47.5%** |
 | 5. int8 with smaller images (320×240) | 27 MB | 16.2% | not tested | not tested | 8.8% |
 | *UnLoc, for comparison* | *1.2 GB* | *97.3%* | *92.3%* | *65.3%* | *not compared here* |
+| *UnLoc in int8* | *315 MB* | *97.3%* | *91.0%* | *not finished* | *not compared here* |
 
 **Size: does it fit the microcontrollers?**
 
@@ -85,7 +86,7 @@ Smaller numbers (int8) and smaller images are both not enough. So the network it
 a new network has to be trained. The best candidate, MobileNetV3-Small, fits GAP9 and is just over the fast
 memory of the ESP32-P4. Its accuracy is not known until it is trained.
 
-The floorplan table used for matching also has to shrink: it takes several MB per building.
+The floorplan table used for matching also has to shrink: it takes 0.7 to 4.1 MB per building in the test set.
 
 **Measured on Colab:** accuracy and file sizes ([int8 details](shrinking/int8-fix/)). **Estimates, not yet
 measured on the boards:** memory while running, and speed ([microcontrollers](shrinking/fit-check/microcontrollers/), [Pi 5 and Jetson](shrinking/fit-check/pi5-jetson/)).
@@ -105,6 +106,10 @@ The network is the big, slow part, so that is the part I shrink.
    in training mode. [Details](baseline/batchnorm-check/)
 3. **Short walks are still hard.** At 15 frames, corrected F3Loc succeeds on 40% of walks and the much
    larger UnLoc on 65%. From 50 frames on there is no clear difference. [Details](baseline/short-walks/)
+4. **UnLoc in int8 is 4 times smaller (315 MB) and loses little on walks,** but it is still over 10 times
+   bigger than int8 F3Loc. [Details](shrinking/unloc-export/)
+5. **UnLoc's fp16 version, needed for the Jetson Nano, failed at first.** Most likely, two sums inside it are too
+   big for fp16. The fix still has to be tested on a GPU.
 
 ## Contents
 
@@ -118,8 +123,8 @@ The network is the big, slow part, so that is the part I shrink.
 
 ## Next
 
-1. Export UnLoc to smaller formats and test it.
+1. Finish testing the smaller versions of UnLoc (int8 on 15-photo walks, and fp16).
 2. Measure memory, then speed, on the Pi 5 and the Jetson Nano.
 3. Train a much smaller network for the microcontrollers, taught by the bigger one.
 
-Start with [`plan.md`](plan.md).
+For a quick look: [roadmap and main finding (PDF)](Thesis_Roadmap_and_Main_Finding.pdf). For the details: [`plan.md`](plan.md).

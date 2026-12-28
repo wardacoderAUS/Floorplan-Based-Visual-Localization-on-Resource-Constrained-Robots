@@ -8,9 +8,30 @@ same way as the F3Loc models, so the same board kit measures both.
 UnLoc is the accurate but very large option (1.2 GB). The boards cannot run it from the authors' code.
 This makes files they can run, and shows how much memory and accuracy each smaller format costs.
 
+## Result so far
+
+**Status: partly done (Colab, 28 Dec 2026).** Details and error ranges: [`results/summary.md`](results/summary.md).
+
+| Correct position | fp32 (1.2 GB) | int8 (315 MB) |
+|---|---|---|
+| After a 100-photo walk | 97.3% | 97.3% |
+| After a 50-photo walk | 92.3% | 91.0% |
+| After a 35-photo walk | 88.3% | 85.6% |
+| After a 20-photo walk | 70.5% | 68.0% |
+| After a 15-photo walk | 65.3% | not finished |
+| From one photo | 64.7% | 58.0% |
+
+- **The export is correct:** fp32 gives exactly the paper's success rates at all five walk lengths.
+- **int8 loses little on walks** (0 to 3 points, too few walks to be sure it is a real loss), **but clearly
+  loses on single photos** (almost 7 points). F3Loc lost nothing measurable in either.
+- **int8 UnLoc is still 315 MB**, over 10 times bigger than int8 F3Loc.
+- **fp16 did not work at first.** Most likely, two sums inside the network are too big for fp16. This matters because the
+  Jetson Nano needs fp16. A fix is in the notebook, not yet tested on a GPU.
+
 **How to run:** open [`UnLoc_Export_Colab.ipynb`](UnLoc_Export_Colab.ipynb) in Colab, choose a
 **T4 GPU**, then **Run all**. It reuses the zips and checkpoints from the E2 run, so nothing new
 is downloaded. It takes several hours; if Colab disconnects, Run all again and it carries on.
+[`UnLoc_fp16_Check_Colab.ipynb`](UnLoc_fp16_Check_Colab.ipynb) finds where fp16 fails and needs no GPU (about 35 minutes).
 
 ## What it does
 
@@ -47,7 +68,7 @@ Speed is not measured in Colab (it is not one of our boards); the board kit does
   position table is resized once at export. The notebook checks this for every file.
 - **fp16:** LayerNorm is written so that large values do not overflow.
   The head's attention scales q and k before the dot product instead of after (same
-  result), so fp16 cannot overflow, as in the F3Loc fix.
+  result), and its normalization divides by 64 before averaging, so the sums fit in fp16.
 - **int8:** the attention matrix multiplications between activations stay in float, which is
   usual for transformers. The activation ranges are computed in chunks, because ONNX Runtime's
   own calibrator needs more memory than Colab has for this network.
@@ -57,7 +78,5 @@ Speed is not measured in Colab (it is not one of our boards); the board kit does
 | File | Purpose |
 |---|---|
 | `UnLoc_Export_Colab.ipynb` | the whole run (embeds the module below) |
+| `UnLoc_fp16_Check_Colab.ipynb` | looks inside the fp16 model for the step that fails |
 | `unloc_deploy.py` | the deploy network, export, fp16, int8 calibration and quantization, memory measurement, and the hook that runs the ONNX model inside `evaluate.py` |
-
-Tested here end to end on fake data with a small encoder (ViT-S, random weights), not yet on
-the real data.

@@ -19,6 +19,7 @@ shams/
 warda/
   README.md            start here: the main finding, results so far, and what is in each folder
   plan.md              where the work stands, main findings, and the next steps
+  Thesis_Roadmap_and_Main_Finding.pdf   three pages: roadmap, main finding, accuracy
   novelty-check.md     what is new compared with published work
   baseline/            F3Loc reproduction (done; all 26 paper numbers within 0.1 pt)
     E1_F3Loc_Gibson_Colab.ipynb   full run on Colab, with outputs
@@ -38,6 +39,6 @@ warda/
     board-files/                  F3Loc test files for the boards (done in Colab)
     int8-fix/                     F3Loc in int8: 27 MB, accuracy kept (done)
     board/                        board kit: memory and latency on the Pi 5 and Jetsons (ready)
-    unloc-export/                 UnLoc exported to ONNX fp32/fp16/int8 (ready, not run yet)
+    unloc-export/                 UnLoc exported to ONNX fp32/fp16/int8 (int8 almost done, fp16 to test)
 meetings/              action items from meetings with Dr. Hassan, with links to the answers
 ```

@@ -33,7 +33,7 @@ the four papers in our plan, is a method name (it compares the image with the fl
 learned feature space), not a laser sensor. Worth asking Dr. Hassan which one he meant.
 
 The plan also mentions storing floorplans as vectors (wall lines), which is only kilobytes. The
-lookup table above is several MB per scene, which matters on the microcontrollers.
+lookup table above is 0.7 to 4.1 MB per test scene, which matters on the microcontrollers.
 
 ## 4. What is the output, and how is it stored?
 

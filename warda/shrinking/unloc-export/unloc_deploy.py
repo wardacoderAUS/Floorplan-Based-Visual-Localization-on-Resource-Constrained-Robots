@@ -9,7 +9,7 @@ What the exported model does (one image, 640x480 Gibson frame):
     output "loc":   (1, 40) depth per image column (Laplace location)
            "scale": (1, 40) its uncertainty (Laplace scale, > 0)
 
-Four changes against the authors' code, all the same maths:
+Five changes against the authors' code, all the same maths:
 1. UnLoc's evaluation runs the head's BatchNorm in training mode (the model is never put in
    eval mode), so each image is normalised with its own statistics. For one image this is
    exactly InstanceNorm over (H, W) with the BatchNorm's affine weights. The deploy net
@@ -23,6 +23,7 @@ Four changes against the authors' code, all the same maths:
    so fp16 does not overflow on the encoder's large activations.
 4. The encoder's position table is resized once here instead of inside the model, because
    TensorRT 8.2 has no cubic resize. It is a constant for a fixed image size.
+5. The head's normalization divides by 64 before it averages, so the sums fit in fp16.
 
 Only the Depth Anything *encoder* is used by UnLoc (its depth head is loaded but unused),
 so only the encoder is exported.
@@ -42,6 +43,9 @@ import torch.nn.functional as F
 # --------------------------------------------------------------------------------------
 # Deploy network
 # --------------------------------------------------------------------------------------
+
+HEAD_SCALE = 64.0
+
 
 class BasicLayerNorm(nn.Module):
     """nn.LayerNorm over the last dimension, in basic operations and safe in fp16."""
@@ -104,10 +108,14 @@ class DeployNet(nn.Module):
         f = self.vit.get_intermediate_layers(image, reshape=True)[0]
         f = F.interpolate(f, size=(self.fH, self.fW), mode="bilinear", align_corners=True)
         x = self.conv(f)
-        # BatchNorm in training mode with batch 1 == InstanceNorm (biased variance).
-        mean = x.mean(dim=(2, 3), keepdim=True)
-        var = ((x - mean) ** 2).mean(dim=(2, 3), keepdim=True)
-        x = (x - mean) / torch.sqrt(var + self.bn_eps)
+        # BatchNorm in training mode with batch 1 == InstanceNorm (biased variance). Dividing by
+        # HEAD_SCALE first does not change the result; it keeps the sums over 1200 values inside
+        # fp16 (without it they reach 1.2e7, and fp16 stops at 65504). Averaging rows and then
+        # columns keeps the sums short, so fp16 rounds less.
+        x = x / HEAD_SCALE
+        mean = x.mean(dim=3, keepdim=True).mean(dim=2, keepdim=True)
+        var = ((x - mean) ** 2).mean(dim=3, keepdim=True).mean(dim=2, keepdim=True)
+        x = (x - mean) / torch.sqrt(var + self.bn_eps / HEAD_SCALE ** 2)
         x = x * self.bn_weight.view(1, -1, 1, 1) + self.bn_bias.view(1, -1, 1, 1)
         x = F.relu(x)
 
