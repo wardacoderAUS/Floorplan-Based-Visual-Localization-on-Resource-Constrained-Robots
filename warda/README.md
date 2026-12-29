@@ -13,7 +13,13 @@ speed, and/or accuracy.
 **The full progress report** (29 Dec 2026) is in [`progress-report/`](progress-report/): readable on GitHub as
 [Markdown](progress-report/README.md), or as the [IEEE-format PDF](progress-report/Thesis_Progress_Report_IEEE.pdf).
 
-## Main finding: int8 keeps the accuracy, but it is not enough for the microcontrollers
+## Main findings
+
+1. **int8 keeps F3Loc's accuracy, but it is not enough for the microcontrollers.** F3Loc gets 4 times smaller
+   with no measurable loss, and is still about 25 times too big for the GAP9 and 48 times for the ESP32-P4.
+   So a much smaller network has to be trained.
+2. **Accuracy drops as the robot takes fewer photos.** From 100-photo to 15-photo walks, F3Loc falls from
+   94.6% to 39.9%, and UnLoc from 97.3% to 65.3%.
 
 We started with F3Loc as its authors released it and made it smaller step by step:
 
@@ -37,15 +43,18 @@ We started with F3Loc as its authors released it and made it smaller step by ste
 | 3. fp16 | ~74 MB | ~96× too big | ~49× too big |
 | **4. int8** | **~37 MB** | **~48× too big** | **~25× too big** |
 | 5. int8 with smaller images | ~29 MB | ~38× too big | ~19× too big |
-| **Next: a new small network, trained** (MobileNetV3-Small, 320×240, int8) | ~0.8 MB | just over | fits |
+| **Next: a new small network, trained** (MobileNetV3-Small, int8, at 320×240) | ~0.8 MB | just over | fits |
 
 - **From version 2 to version 4, F3Loc gets 4 times smaller with no measurable loss** of accuracy, on walks
   and on single photos. At 50 photos the difference is 2 walks out of 78, too few to call a loss.
-- **Even then it is still 25 to 50 times too big** for the two microcontrollers. The 27 MB file alone is
-  already far bigger than their fast memory.
-- **Version 5 shows that smaller images are not the way out** without retraining.
+- **Even then it is still about 25 times too big for the GAP9 and 48 times for the ESP32-P4.** The 27 MB file
+  alone is already far bigger than their fast memory.
+- **Version 5 shows that smaller images do not work without retraining.** Whether they work after retraining is
+  still open, so the photo size of the new network is not chosen yet (see [Next steps](#next-steps)).
 - **Short walks are the weak point.** After 15 photos F3Loc is correct on 40% of walks, and the much bigger
   UnLoc on 65%. A new small network should close part of that gap, not only be small.
+- **UnLoc in int8 loses more as walks get shorter:** 0 to 3 points on walks of 20 photos or more, and
+  4.1 ± 3.6 points on 15-photo walks, exactly where UnLoc is most useful. F3Loc lost nothing measurable.
 
 ### What the columns mean
 
@@ -55,8 +64,8 @@ position with the true one.
 - **File size:** how big the saved network is.
 - **Memory while running:** how much memory the board needs while the network works on one photo. It holds
   two things: the network itself, and the results each layer passes on to the next one. For int8 that is
-  about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. The floorplan table is
-  extra and not counted here.
+  about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. The floorplan table and the
+  filter's probability map are extra and not counted here.
 - **After a walk:** the robot takes 100, 50 or 15 photos while moving and combines them. A walk counts as
   correct if all of its last 10 estimated positions are less than 1 m from the true ones. This is the closest
   to how a real robot works. There are 37 walks of 100 photos, 78 of 50 and 268 of 15.
@@ -86,11 +95,12 @@ microcontrollers, but one image would still take at least 16 s on the ESP32-P4 a
 
 ### Why this means retraining
 
-Smaller numbers (int8) and smaller images are both not enough. So the network itself has to be smaller, and
-a new network has to be trained. The best candidate, MobileNetV3-Small, fits GAP9 and is just over the fast
-memory of the ESP32-P4. Its accuracy is not known until it is trained.
+Smaller numbers (int8) are not enough, and smaller images fail without retraining. So the network itself has
+to be smaller, and a new network has to be trained. The best candidate, MobileNetV3-Small, fits GAP9 at
+320×240 and is just over the fast memory of the ESP32-P4. Its accuracy is not known until it is trained.
 
-The floorplan table used for matching also has to shrink: it takes 0.7 to 4.1 MB per building in the test set.
+The floorplan table used for matching also has to shrink: it takes 0.7 to 4.1 MB per building in the test set,
+and the filter's probability map needs about as much again.
 
 **Measured on Colab:** accuracy and file sizes ([int8 details](shrinking/int8-fix/)). **Estimates, not yet
 measured on the boards:** memory while running, and speed ([microcontrollers](shrinking/fit-check/microcontrollers/), [Pi 5 and Jetson](shrinking/fit-check/pi5-jetson/)).
@@ -101,34 +111,55 @@ measured on the boards:** memory while running, and speed ([microcontrollers](sh
 camera image → network → distance to the walls → match against the floorplan → filter over the walk → position and heading
 ```
 
-The network is the big, slow part, so that is the part I shrink.
+- **What the images are matched against:** not the floorplan drawing itself, but a table of wall distances
+  computed once from it, every 10 cm and every 10°.
+- **The output:** three numbers per photo: x and y in metres on the floorplan, and the heading.
+- **The network is the big, slow part,** so that is the part I shrink. The matching and the filter stay the same.
+
+Details: [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/).
 
 ## Other results so far
 
 1. **Both baselines are reproduced:** F3Loc and UnLoc give their papers' accuracy.
-2. **One setting costs F3Loc about 10 points.** The released test script runs one kind of layer (BatchNorm)
-   in training mode. [Details](baseline/batchnorm-check/)
-3. **Short walks are still hard.** At 15 frames, corrected F3Loc succeeds on 40% of walks and the much
-   larger UnLoc on 65%. From 50 frames on there is no clear difference. [Details](baseline/short-walks/)
-4. **UnLoc in int8 is 4 times smaller (315 MB) and loses little on walks,** but it is still over 10 times
-   bigger than int8 F3Loc. [Details](shrinking/unloc-export/)
+2. **One setting costs F3Loc about 10 points.** The released test scripts run BatchNorm in *training mode*,
+   where the average comes from the one photo being tested. In *evaluation mode*, the usual setting for
+   testing, the same weights are correct from one photo 47.0% of the time instead of 36.6%. The paper does not
+   mention the setting. [Details](baseline/batchnorm-check/)
+3. **Short walks are still hard.** At 15 photos, corrected F3Loc succeeds on 40% of walks and the much
+   larger UnLoc on 65%. From 50 photos on there is no clear difference. [Details](baseline/short-walks/)
+4. **UnLoc in int8 is 4 times smaller (315 MB),** but it loses 4 points on 15-photo walks and is still over
+   10 times bigger than int8 F3Loc. [Details](shrinking/unloc-export/)
 5. **UnLoc's fp16 version, needed for the Jetson Nano, failed at first.** Most likely, two sums inside it are too
    big for fp16. The fix still has to be tested on a GPU.
+6. **In a real building, accuracy can drop sharply** if the network was not trained there. In the UnLoc paper,
+   F3Loc failed in such a building, but extra training on about 200 photos of it brought UnLoc from 40% to 100%
+   on 50-photo walks (only 5 walks, within 2 m).
+
+## Next steps
+
+1. **Continue with F3Loc**, and **use UnLoc as the teacher** of a much smaller network (knowledge distillation).
+   UnLoc runs only during training, so its size does not matter. The new network is also trained without a
+   teacher, to compare.
+2. **Choose the photo size by training,** at 640×480, 480×360 and 320×240: the smallest size that still meets the
+   accuracy targets.
+3. **Test without training first:** PadLoc's matching and filter with our F3Loc (it targets short walks), and
+   4-bit weights for the GAP9.
+4. **Test UnLoc in fp16** with the fix, then **measure memory, then speed,** on the Pi 5 and the Jetson Nano.
+5. **Real building: ESB at AUS.** Get its floorplan, record walks with known positions, test, fine-tune on ESB
+   photos, and test again.
+6. **Later:** a smaller UnLoc (Depth Anything V2 Small) for the Pi 5 and Jetson Nano, if it beats F3Loc on short walks.
+
+All steps in order, with what each needs: [`plan.md`](plan.md).
 
 ## Contents
 
 | Folder or file | What is inside | Status |
 |---|---|---|
+| [`progress-report/`](progress-report/) | the full progress report: PDF, LaTeX and Markdown | 29 Dec 2026 |
 | [`baseline/`](baseline/) | F3Loc: reproduction, the setting check, short walks | done |
 | [`second-baseline/`](second-baseline/) | UnLoc: reproduction | done |
 | [`shrinking/`](shrinking/) | do the models fit the boards, int8, board kit, UnLoc export | in progress |
 | [`plan.md`](plan.md) | all findings and the next steps | |
 | [`novelty-check.md`](novelty-check.md) | what is new compared with published work | |
-
-## Next
-
-1. Test UnLoc in fp16 with the fix (int8 is done).
-2. Measure memory, then speed, on the Pi 5 and the Jetson Nano.
-3. Train a much smaller network for the microcontrollers, taught by the bigger one.
 
 For a quick look: [roadmap and main finding (PDF)](Thesis_Roadmap_and_Main_Finding.pdf). For the details: [`plan.md`](plan.md).

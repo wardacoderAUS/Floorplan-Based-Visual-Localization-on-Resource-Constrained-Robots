@@ -1,31 +1,34 @@
 # Novelty check (Warda's part)
 
 This answers Dr. Hassan's request for a novelty check (meeting of 24 Nov 2026): how new is this
-work compared with what is already published, and what exactly is my contribution? The search
-was done on 25 Dec 2026 and covers 2021 to December 2026. It extends the first check of 29 Oct,
-which compared the thesis with the four papers in the plan only. Where things stand overall, and
-what comes next, is in [`plan.md`](plan.md).
+work compared with what is already published, and what exactly is my contribution? The first full
+search was done on 25 Dec 2026, and two more on 29 Dec 2026; together they cover 2015 to December 2026. They
+extend the first check of 29 Oct, which compared the thesis with the four papers in the plan only. Where things
+stand overall, and what comes next, is in [`plan.md`](plan.md); the same comparison is in Section II and
+Table I of the [progress report](progress-report/).
 
 ## Answer
 
-As far as this search found, **no published work runs a camera-only, learned-depth floorplan
-localization method (the F3Loc and UnLoc family) on embedded boards, or measures what
-compressing it costs in accuracy, memory and speed across single-board computers and
-microcontrollers.** That combination is the novelty. Each piece on its own has close prior
+As far as these searches found, **no published work predicts wall distances from a camera, matches them with
+an unmodified floorplan, and measures what it costs in accuracy, memory and speed to fit such a method on
+small boards** (single-board computers and microcontrollers). That combination is the novelty. Each piece on its own has close prior
 work, so the contribution is the combination and the measurements, not one new technique.
 
 - **New, done:** F3Loc's released evaluation scripts run the single-image network with
   BatchNorm in training mode. In evaluation mode the same weights reach R@1m 47.0 instead of
   36.6 on Gibson(f) and 43.5 instead of 33.6 on Gibson(g), confirmed with the authors' own scripts
   ([`baseline/batchnorm-check/`](baseline/batchnorm-check/)). No published report of this was
-  found, and 2026 papers still compare against 36.6 and 89.2.
-- **New, partly done:** the first accuracy measurements for compressing a floorplan
-  localization network (fp16, smaller inputs, int8), each with its cause.
+  found, the F3Loc paper does not say which mode it used, and 2026 papers still compare against 36.6 and 89.2.
+- **New, done on Colab:** the first accuracy measurements for compressing floorplan localization networks
+  (fp16, smaller inputs, int8), each with its cause. F3Loc loses nothing measurable in int8; UnLoc loses more as
+  walks get shorter (4.1 ± 3.6 points on 15-photo walks).
 - **New, planned:** memory and latency on the Pi 5, Jetson Nano (Orin Nano if available), ESP32-P4 and GAP9, and
   whether memory or computation limits each board, including the floorplan lookup table.
-- **Closest threat:** floorplan localization already runs fully on a GAP9 nano-drone, but
+- **Closest threats:** floorplan localization already runs fully on a GAP9 nano-drone, but
   with time-of-flight range sensors, not a camera-only learned network (Müller et al.;
-  Zimmerman et al.).
+  Zimmerman et al. 2024). Camera localization on a floorplan also runs on a robot with a Jetson Xavier AGX and
+  an Intel NUC, but its network detects objects that must first be added to the map, and nothing is compressed
+  (Zimmerman et al. 2023).
 
 Nothing has been measured on a board yet, so the hardware part is still a plan.
 
@@ -57,13 +60,15 @@ an unmodified floorplan, and measures what fitting it on small boards costs.** C
 
 | Paper | What it does | Why it is not the same |
 |---|---|---|
-| Zimmerman et al., IROS 2023 ([arXiv 2303.10959](https://arxiv.org/abs/2303.10959)) | camera localization on a floorplan, on board a robot with a Jetson Xavier AGX and an Intel NUC | detects objects, not walls; the objects must first be added to the map; nothing compressed; much stronger computers |
-| Lopes et al., J. Intell. Robot. Syst. 2024 ([doi](https://doi.org/10.1007/s10846-024-02131-1)) | depth network + particle filter on a 2D floorplan | uses the free space around the robot. **Abstract read only: its hardware still has to be checked** |
-| Winterhalter et al., IROS 2015 | tablets on a 2D floorplan | depth camera, no network |
-| PadLoc ([arXiv 2611.05172](https://arxiv.org/abs/2611.05172)) | better matching and filter for F3Loc and UnLoc | laptop; only the matching was timed on a phone |
-| DIAPASON ([arXiv 2611.39696](https://arxiv.org/abs/2611.39696)) | 2-, 4- and 8-bit networks on GAP9, including depth | no localization |
+| Zimmerman et al., IROS 2023 [32] | camera localization on a floorplan, on board a robot with a Jetson Xavier AGX and an Intel NUC | detects objects, not walls; the objects must first be added to the map; nothing compressed; much stronger computers |
+| Lopes et al., J. Intell. Robot. Syst. 2024 [33] | depth network + particle filter on a 2D floorplan | uses the free space around the robot. **Abstract read only: its hardware still has to be checked** |
+| Winterhalter et al., IROS 2015 [34] | tablets on a 2D floorplan | depth camera, no network |
+| PadLoc [35] | better matching and filter for F3Loc and UnLoc, no training | laptop; only the matching was timed on a phone, not the network. **Useful for us:** it targets short walks, so we will test it with our F3Loc |
+| DIAPASON [36] | 2-, 4- and 8-bit networks on GAP9, including depth | no localization. **Useful for us:** the GAP9 accepts 4-bit weights, so 4 bits is an option there |
 
-No runtime found in the newest floorplan papers comes from an embedded board (GALoc: RTX 3060; Z-FLoc: CPU only).
+No runtime found in the floorplan papers comes from an embedded board: F3Loc RTX 3070 Ti, UnLoc Quadro RTX 6000,
+GALoc RTX 3060, FreeLoc RTX 4090, SemRayLoc and Z-FLoc on a processor. UnLoc tests smaller encoders, but only on
+a desktop GPU. Still to check: the hardware in Lopes et al. (full text needed).
 
 ## Contributions
 
@@ -75,40 +80,46 @@ Done (Colab, or desk estimate where stated):
 2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, confirmed with the authors' own
    scripts. R@1m 36.6 → 47.0 on Gibson(f) (47.8 with re-estimated statistics) and 33.6 → 43.5 on
    Gibson(g); 33 → 35 of 37 walks. One corrected network does about as well at 1 m as the paper's
-   released fusion model, which uses three. On short walks it adds
-   about 12 points at 15 frames (28.4 → 39.9% of 268 walks).
+   released fusion model, which uses three. On walks it adds about 15 points at 50 photos (70.5 → 85.9%) and
+   about 12 at 15 photos (28.4 → 39.9% of 268 walks).
 3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, 35 of 37 walks, 52 MB);
    smaller inputs collapse without retraining because depths are over-estimated about 1.6×
    at 320×240; the exported int8 model outputs only 31 distinct distances, none below 1.45 m
    ([`shrinking/board-files/`](shrinking/board-files/)). Repaired by keeping the last
-   part of the network in float: 47.5 at 27 MB ([`shrinking/int8-fix/`](shrinking/int8-fix/)).
+   part of the network in float: 47.5 at 27 MB ([`shrinking/int8-fix/`](shrinking/int8-fix/)). UnLoc in int8:
+   315 MB, 0 to 3 points lost on walks of 20 photos or more, 4.1 ± 3.6 on 15-photo walks
+   ([`shrinking/unloc-export/`](shrinking/unloc-export/)).
 4. **Memory-then-speed fit check on four boards (desk estimate):** Pi 5 and Jetson limited by
    speed; ESP32-P4 and GAP9 by memory first; the floorplan lookup counted in the budget
    ([`shrinking/fit-check/`](shrinking/fit-check/)). With 3, this shows why retraining is needed:
-   int8 keeps the accuracy but gives only 4×, and the model is still 25 to 50× too big for the
-   microcontrollers.
+   int8 keeps the accuracy but gives only 4×, and the model is still about 25× too big for the GAP9 and
+   48× for the ESP32-P4. The floorplan table and the filter's probability map must shrink too.
 
 Planned, inshaAllah:
 
 5. Board measurements: memory, then latency with p99, p99.9 and max, on the Pi 5 and Jetson.
-6. int8 with the head kept in higher precision; small backbones (e.g. MobileNetV3-Small,
-   320×240, int8) distilled from the corrected F3Loc, giving an accuracy-against-size curve
-   down to microcontroller budgets.
+6. Small backbones (e.g. MobileNetV3-Small, int8; photo size still to be chosen by training) trained with
+   UnLoc as the teacher, without a teacher, and with corrected F3Loc as the teacher, giving an
+   accuracy-against-size curve down to microcontroller budgets. Before training: PadLoc's filter with our
+   F3Loc, and 4-bit weights for the GAP9.
 7. A small floorplan lookup (fp16, int8, or computed from a vector floorplan) and its accuracy cost.
 8. Memory against compute per board for the whole pipeline, with Shams's timing harness.
 9. Anytime localization with an accuracy-against-deadline curve per board.
+10. A real-building test in ESB (AUS): before and after fine-tuning on ESB photos.
 
 ## Risks to novelty
 
 | Risk | How to handle it |
 |---|---|
 | Floorplan localization already runs on GAP9 [12, 13] | Cite both; state the difference (camera-only learned network vs. ToF range sensors and annotated plans) |
+| Camera floorplan localization already runs on a Jetson Xavier AGX [32] | State the difference: objects added to the map vs. wall distances on an unmodified floorplan; no compression; much stronger computer |
+| Lopes et al. [33] may report embedded hardware | Get the full text (AUS library) and check before the next milestone |
 | The BatchNorm issue may already be reported | F3Loc's GitHub issues searched by hand on 26 Dec 2026: nothing for "batchnorm"; the six issues found for "eval", "reproduce" and "accuracy" (#4, #5, #6, #13, #15, #16) do not mention it. Search again before submission. The effect itself is confirmed with the authors' scripts |
 | The BatchNorm result may depend on library versions | Checked: versions recorded, the mode set and verified both ways, and the released mode still gives 36.6 |
 | Anytime alone is not new | Frame it as a deadline contract with per-board curves |
 | Hardware claims are still estimates | Run the board kit on the Pi 5 and Jetson first (no retraining needed) |
 | The field moves fast (five or more relevant floorplan papers in 2026) | Repeat this search before each milestone and before submission |
-| Gibson is simulated | Keep the real-building walk, or test on LaMAR as UnLoc does |
+| Gibson is simulated | Real-building test in ESB, with fine-tuning. The UnLoc paper shows that accuracy can drop sharply in an unseen building |
 | Overlap with Shams's part | Accuracy and compression here; the timing harness and its attribution in Shams's work |
 
 ## References
@@ -144,3 +155,8 @@ Planned, inshaAllah:
 29. V. Niculescu, T. Polonelli, M. Magno, L. Benini. NanoSLAM: Enabling Fully Onboard SLAM for Tiny Robots. IEEE Internet of Things Journal 11(8), 2024.
 30. F. Tosi, L. Bartolomei, M. Poggi, S. Mattoccia. ZipDepth: Bringing Lightweight Zero-Shot Monocular Depth Anywhere, on Any Device. arXiv 2607.08771, 2026.
 31. T. Suwannaphong, F. Jovan, I. Craddock, R. McConville. Optimising TinyML with quantization and distillation of transformer and mamba models for indoor localisation on edge devices. Scientific Reports 15, 10081, 2025.
+32. N. Zimmerman, M. Sodano, E. Marks, J. Behley, C. Stachniss. Constructing Metric-Semantic Maps using Floor Plan Priors for Long-Term Indoor Localization. IROS 2023. https://arxiv.org/abs/2303.10959
+33. C. Lopes, R. Maffei, M. Kolberg. Monocular Depth Estimation Applied to Global Localization over 2D Floor Plans using Free Space Density. Journal of Intelligent & Robotic Systems 111, 2024. https://doi.org/10.1007/s10846-024-02131-1 (abstract read only)
+34. W. Winterhalter, F. Fleckenstein, B. Steder, L. Spinello, W. Burgard. Accurate Indoor Localization for RGB-D Smartphones and Tablets given 2D Floor Plans. IROS 2015.
+35. M. Bookhahn, F. Neumann. PadLoc: Training-Free Floor-Plan Localization by Sparse Geometric Matching. arXiv 2611.05172, 2026 (WACV 2027). https://github.com/mbookhahn/padloc
+36. E. Lomurno, G. Corti, G. Bossi, M. Pariente, M. Matteucci. DIAPASON: Quantization-Aware Self-Distillation for Classification and Dense Prediction on the GAP9 Microcontroller. arXiv 2611.39696, 2026.

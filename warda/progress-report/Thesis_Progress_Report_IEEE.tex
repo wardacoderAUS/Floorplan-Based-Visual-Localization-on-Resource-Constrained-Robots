@@ -157,7 +157,7 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
  t/.style={font=\footnotesize\bfseries,anchor=west}]
 \def\row#1{#1}
 % F3Loc
-\node[t] at (0,9.5){(a) F3Loc, single photo: 104 MB};
+\node[t] at (0,9.5){(a) F3Loc as published: 104 MB};
 \node[b,minimum width=17mm] (a1) at (8.5,0){Photo\\$640\times480$};
 \node[n,minimum width=26mm] (a2) at (35,0){ResNet-50\\image features};
 \node[n,minimum width=23mm] (a3) at (64,0){Attention over\\image columns};
@@ -168,7 +168,7 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](a\i)--(a\j);}
 % UnLoc
 \begin{scope}[yshift=-26mm]
-\node[t] at (0,9.5){(b) UnLoc: 1.2 GB};
+\node[t] at (0,9.5){(b) UnLoc as published: 1.2 GB};
 \node[b,minimum width=17mm] (b1) at (8.5,0){Photo, resized\\$686\times518$};
 \node[n,minimum width=26mm,line width=1.8pt] (b2) at (35,0){Depth Anything V2 L\\304 M, not retrained};
 \node[n,minimum width=23mm] (b3) at (64,0){Attention over\\image columns};
@@ -219,12 +219,12 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \draw[a,dashed,corange](d8.north -| d4)--(d4.south);
 \end{scope}
 \end{tikzpicture}
-\caption{The two published pipelines, our int8 versions of both, and the next version. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e.\ without the final correction of (b).}
+\caption{The two published pipelines, our int8 versions of both, and the next version. In all versions, the network processes one photo at a time, and the filter combines the photos of a walk. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e.\ without the final correction of (b).}
 \label{fig:pipelines}
 \end{figure*}
 
 \subsection{From a Photo to Wall Distances}
-F3Loc (Fig.~\ref{fig:pipelines}a) processes the photo with a ResNet-50~\cite{resnet}. For each of 40 image columns, an attention step then collects the features that indicate the distance to the wall. The network does not output a distance directly. Instead, it assigns a probability to each of 128 candidate distances between 0.1 and 15\,m and returns their weighted average.
+F3Loc was released with several networks, which use one photo, four photos, or a combination of both. This work uses the single-photo network, because it is a single network and therefore the easiest to fit on a small board. F3Loc (Fig.~\ref{fig:pipelines}a) processes the photo with a ResNet-50~\cite{resnet}. For each of 40 image columns, an attention step then collects the features that indicate the distance to the wall. The network does not output a distance directly. Instead, it assigns a probability to each of 128 candidate distances between 0.1 and 15\,m and returns their weighted average.
 
 UnLoc (Fig.~\ref{fig:pipelines}b) uses the much larger Depth Anything~V2 encoder without retraining it, and trains only a small final part of 1.2 million parameters. It outputs a distance and an uncertainty for each column.
 

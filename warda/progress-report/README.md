@@ -105,11 +105,11 @@ Fig. 1 shows five versions of the pipeline: (a) F3Loc and (b) UnLoc as publishe
 
 <p align="center"><img src="figures/fig1.png" alt="Fig. 1" width="900"></p>
 
-*Fig. 1. The two published pipelines, our int8 versions of both, and the next version. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e. without the final correction of (b).*
+*Fig. 1. The two published pipelines, our int8 versions of both, and the next version. In all versions, the network processes one photo at a time, and the filter combines the photos of a walk. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e. without the final correction of (b).*
 
 ### A. From a Photo to Wall Distances
 
-F3Loc (Fig. 1a) processes the photo with a ResNet-50 \[42\]. For each of 40 image columns, an attention step then collects the features that indicate the distance to the wall. The network does not output a distance directly. Instead, it assigns a probability to each of 128 candidate distances between 0.1 and 15 m and returns their weighted average.
+F3Loc was released with several networks, which use one photo, four photos, or a combination of both. This work uses the single-photo network, because it is a single network and therefore the easiest to fit on a small board. F3Loc (Fig. 1a) processes the photo with a ResNet-50 \[42\]. For each of 40 image columns, an attention step then collects the features that indicate the distance to the wall. The network does not output a distance directly. Instead, it assigns a probability to each of 128 candidate distances between 0.1 and 15 m and returns their weighted average.
 
 UnLoc (Fig. 1b) uses the much larger Depth Anything V2 encoder without retraining it, and trains only a small final part of 1.2 million parameters. It outputs a distance and an uncertainty for each column.
 
