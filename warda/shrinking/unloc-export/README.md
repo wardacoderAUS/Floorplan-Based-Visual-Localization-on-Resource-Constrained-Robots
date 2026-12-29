@@ -10,7 +10,7 @@ This makes files they can run, and shows how much memory and accuracy each small
 
 ## Result so far
 
-**Status: partly done (Colab, 28 Dec 2026).** Details and error ranges: [`results/summary.md`](results/summary.md).
+**Status: int8 done, fp16 still to test (Colab, 29 Dec 2026).** Details and error ranges: [`results/summary.md`](results/summary.md).
 
 | Correct position | fp32 (1.2 GB) | int8 (315 MB) |
 |---|---|---|
@@ -18,12 +18,14 @@ This makes files they can run, and shows how much memory and accuracy each small
 | After a 50-photo walk | 92.3% | 91.0% |
 | After a 35-photo walk | 88.3% | 85.6% |
 | After a 20-photo walk | 70.5% | 68.0% |
-| After a 15-photo walk | 65.3% | not finished |
+| After a 15-photo walk | 65.3% | 61.2% |
 | From one photo | 64.7% | 58.0% |
 
 - **The export is correct:** fp32 gives exactly the paper's success rates at all five walk lengths.
-- **int8 loses little on walks** (0 to 3 points, too few walks to be sure it is a real loss), **but clearly
-  loses on single photos** (almost 7 points). F3Loc lost nothing measurable in either.
+- **int8 loses more as the walk gets shorter.** On walks of 20 photos or more it loses 0 to 3 points, too few
+  walks to be sure it is real. **On 15-photo walks it loses 4.1 ± 3.6 points** (18 walks lost, 7 gained), so the
+  loss is real exactly where UnLoc is most useful. With UnLoc's final step the loss there is only 1.1 ± 3.4 points.
+- **It clearly loses on single photos** (almost 7 points). F3Loc lost nothing measurable in either.
 - **int8 UnLoc is still 315 MB**, over 10 times bigger than int8 F3Loc.
 - **fp16 did not work at first.** Most likely, two sums inside the network are too big for fp16. This matters because the
   Jetson Nano needs fp16. A fix is in the notebook, not yet tested on a GPU.

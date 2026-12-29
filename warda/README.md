@@ -5,9 +5,13 @@ the networks that do it small enough for small boards, without losing accuracy.
 
 ## Big networks, small robots
 
-GPS does not work well indoors, but most buildings have a floorplan. The best methods that use one run on
+GPS does not work well indoors, but most buildings have a floorplan. Recent methods that use one run on
 large GPUs. A small robot has far less memory and computing power, so the networks have to shrink. The
-question is how far they can shrink before the robot gets lost.
+question is how far they can be compressed and accelerated, and what limits them on each board: memory,
+speed, and/or accuracy.
+
+**The full progress report** (29 Dec 2026) is in [`progress-report/`](progress-report/): readable on GitHub as
+[Markdown](progress-report/README.md), or as the [IEEE-format PDF](progress-report/Thesis_Progress_Report_IEEE.pdf).
 
 ## Main finding: int8 keeps the accuracy, but it is not enough for the microcontrollers
 
@@ -23,7 +27,7 @@ We started with F3Loc as its authors released it and made it smaller step by ste
 | **4. int8** | **27 MB** | **94.6%** | **83.3%** | **40.3%** | **47.5%** |
 | 5. int8 with smaller images (320×240) | 27 MB | 16.2% | not tested | not tested | 8.8% |
 | *UnLoc, for comparison* | *1.2 GB* | *97.3%* | *92.3%* | *65.3%* | *not compared here* |
-| *UnLoc in int8* | *315 MB* | *97.3%* | *91.0%* | *not finished* | *not compared here* |
+| *UnLoc in int8* | *315 MB* | *97.3%* | *91.0%* | *61.2%* | *not compared here* |
 
 **Size: does it fit the microcontrollers?**
 
@@ -59,8 +63,8 @@ position with the true one.
 - **From one photo:** the robot takes one photo and estimates where it is. This is hard, because many rooms
   look alike, so even the good versions are right only about half the time. It tests the network alone, on
   2,007 photos, so it is the best place to see a small loss from shrinking.
-- **UnLoc** is shown without its final step, which looks back over the finished walk. A moving robot cannot
-  do that.
+- **UnLoc** is shown without its final step. That step corrects the last 10 positions together once the walk is
+  over, so the earlier ones get help from photos taken later. Without it, the comparison with F3Loc is fair.
 - **Fits ESP32-P4? / Fits GAP9?:** memory while running divided by the board's fast on-chip memory. For int8
   on GAP9: 37 / 1.5 = about 25 times too big. To fit, it has to be 1 or less.
 - **fp32, fp16, int8:** how each number in the network is stored: in 4, 2 or 1 bytes. Fewer bytes make a
@@ -123,7 +127,7 @@ The network is the big, slow part, so that is the part I shrink.
 
 ## Next
 
-1. Finish testing the smaller versions of UnLoc (int8 on 15-photo walks, and fp16).
+1. Test UnLoc in fp16 with the fix (int8 is done).
 2. Measure memory, then speed, on the Pi 5 and the Jetson Nano.
 3. Train a much smaller network for the microcontrollers, taught by the bigger one.
 

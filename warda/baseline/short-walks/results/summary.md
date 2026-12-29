@@ -15,7 +15,7 @@ Share of walks (%) whose last 10 position estimates are all within 1 m of the tr
 | UnLoc, live (no post-processing) | 97.3 | 92.3 | 88.3 | 70.5 | 65.3 |
 | UnLoc, with post-processing | 97.3 | 94.9 | 92.8 | 86.5 | 81.3 |
 
-UnLoc's post-processing looks back over the whole walk afterwards, so the fair comparison for a moving robot is the live row.
+UnLoc's post-processing corrects the last 10 positions together once the walk is over, so the earlier ones get help from photos taken later. The fair comparison with F3Loc is the live row.
 
 ## Differences on the same walks (points, ±95%)
 

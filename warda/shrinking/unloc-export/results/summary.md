@@ -14,7 +14,7 @@ GPU time ran out.
 | 15-photo walk | 268 | 65.3% | 65.3% | not finished | |
 | One photo | 3,700 photos | 64.7% | 64.7% | 58.0% | −6.7 |
 
-Walks are without UnLoc's final step, which looks back over the finished walk. With that step:
+Walks are without UnLoc's final step, which corrects the last 10 positions together once the walk is over. With that step:
 
 | | 100 | 50 | 35 | 20 | 15 |
 |---|---|---|---|---|---|
@@ -58,3 +58,15 @@ no single value above 65,504, the largest number fp16 can hold. But two averages
 
 So the sums are the likely cause. The export now divides by 64 before averaging, and averages in two shorter
 steps. The maths is the same. **Not yet tested on a GPU.**
+
+## 15-photo walks in int8 (29 Dec 2026)
+
+Same 268 walks, compared walk by walk with fp32 (live, i.e. without UnLoc's final step):
+
+| | fp32 | int8 | difference | walks lost / gained |
+|---|---|---|---|---|
+| Live | 65.3% | 61.2% | **−4.1 ± 3.6** | 18 / 7 |
+| With the final step | 81.3% | 80.2% | −1.1 ± 3.4 | 12 / 9 |
+
+±: 95% interval of the walk-by-walk difference. fp16 was not tested in this run: it used an older copy of the
+notebook without the fp16 fix, so its outputs were still not valid numbers.

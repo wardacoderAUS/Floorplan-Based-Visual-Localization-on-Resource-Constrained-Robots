@@ -45,7 +45,7 @@ lookup table above is 0.7 to 4.1 MB per test scene, which matters on the microco
 - **The filter's probability map:** for every position and heading, how likely the robot is
   there. Same size as the lookup table, updated each frame.
 - **The network's direct output:** 40 depths per image (F3Loc); UnLoc adds 40 uncertainties.
-- **UnLoc's post-processing:** a smoothed version of the whole walk.
+- **UnLoc's post-processing:** a corrected version of the last 10 positions.
 
 **Where it is saved:**
 - UnLoc's script writes `results.npz` (predicted poses and scores).

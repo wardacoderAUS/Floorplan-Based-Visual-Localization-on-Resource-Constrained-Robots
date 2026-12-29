@@ -41,6 +41,30 @@ Nothing has been measured on a board yet, so the hardware part is still a plan.
 | Anytime or deadline-aware localization | Adaptive real-time particle filters [22], Anytime-Lidar [23], Anytime ROS 2 [24], coarse-to-fine search in SemRayLoc [5] and CF²Loc [7] | No deadline contract for floorplan localization; no per-board accuracy-against-deadline curve | Anytime floorplan localization with that curve on each board |
 | BatchNorm mode | Prediction-time BatchNorm is a known technique [25]; F3Loc's scripts call `.eval()` only on the fusion network | No report that F3Loc's single-image numbers use training-mode BatchNorm; DisCo-FLoc [8] still lists 36.6 and 89.2 | A corrected, stronger F3Loc baseline from one network |
 
+**Second search (29 Dec 2026):** the answer above still holds. New close work:
+
+| Paper | What it does | Why it is not the same |
+|---|---|---|
+| MiND-SLAM [26] (Dec 2026) | neural mapping fully on GAP9, 1.9 frames/s | builds a map; needs a depth camera; no floorplan |
+| LEVIO [27], TinyDEVO [28] (2026) | motion tracking on GAP9, 20 and 1.2 frames/s | motion only, no floorplan; inertial sensor or event camera |
+| NanoSLAM [29] | mapping on GAP9 | time-of-flight sensors, no floorplan |
+| ZipDepth [30] (2026) | 6.1 M-parameter depth network taught by Depth Anything V2 Large; 77 frames/s on a Jetson Orin NX (fp16) | depth only, not localization. **Useful for us:** it shows that this teacher can train a small network |
+| Suwannaphong et al. [31] | quantization and distillation for indoor localization on microcontrollers | radio signals, not a camera |
+
+**Third search (29 Dec 2026, late evening):** wider, including older robotics papers. The novelty holds, but the
+sentence has to be precise: **no published work found that predicts wall distances from a camera, matches them with
+an unmodified floorplan, and measures what fitting it on small boards costs.** Closest papers added:
+
+| Paper | What it does | Why it is not the same |
+|---|---|---|
+| Zimmerman et al., IROS 2023 ([arXiv 2303.10959](https://arxiv.org/abs/2303.10959)) | camera localization on a floorplan, on board a robot with a Jetson Xavier AGX and an Intel NUC | detects objects, not walls; the objects must first be added to the map; nothing compressed; much stronger computers |
+| Lopes et al., J. Intell. Robot. Syst. 2024 ([doi](https://doi.org/10.1007/s10846-024-02131-1)) | depth network + particle filter on a 2D floorplan | uses the free space around the robot. **Abstract read only: its hardware still has to be checked** |
+| Winterhalter et al., IROS 2015 | tablets on a 2D floorplan | depth camera, no network |
+| PadLoc ([arXiv 2611.05172](https://arxiv.org/abs/2611.05172)) | better matching and filter for F3Loc and UnLoc | laptop; only the matching was timed on a phone |
+| DIAPASON ([arXiv 2611.39696](https://arxiv.org/abs/2611.39696)) | 2-, 4- and 8-bit networks on GAP9, including depth | no localization |
+
+No runtime found in the newest floorplan papers comes from an embedded board (GALoc: RTX 3060; Z-FLoc: CPU only).
+
 ## Contributions
 
 Done (Colab, or desk estimate where stated):
@@ -114,3 +138,9 @@ Planned, inshaAllah:
 23. A. Soyyigit, S. Yao, H. Yun. Anytime-Lidar: Deadline-aware 3D Object Detection. RTCSA 2022.
 24. H. Teper et al. Anytime ROS 2: Timely Task Completion in Non-Preemptive Robotic Systems. RTAS 2026.
 25. Z. Nado et al. Evaluating Prediction-Time Batch Normalization for Robustness under Covariate Shift. arXiv 2006.10963, 2020.
+26. L. Crupi, L. Lamberti, A. Giusti, D. Palossi. MiND-SLAM: A Microcontroller-deployable Neural Dense SLAM. arXiv 2612.30703, 2026.
+27. J. Kühne, C. Vogt, M. Magno, L. Benini. LEVIO: Lightweight Embedded Visual Inertial Odometry for Resource-Constrained Devices. arXiv 2602.03294, 2026.
+28. A. Marchei, L. Lamberti, D. Palossi, L. Benini. TinyDEVO: Deep Event-based Visual Odometry on Ultra-low-power Multi-core Microcontrollers. arXiv 2604.08060, 2026.
+29. V. Niculescu, T. Polonelli, M. Magno, L. Benini. NanoSLAM: Enabling Fully Onboard SLAM for Tiny Robots. IEEE Internet of Things Journal 11(8), 2024.
+30. F. Tosi, L. Bartolomei, M. Poggi, S. Mattoccia. ZipDepth: Bringing Lightweight Zero-Shot Monocular Depth Anywhere, on Any Device. arXiv 2607.08771, 2026.
+31. T. Suwannaphong, F. Jovan, I. Craddock, R. McConville. Optimising TinyML with quantization and distillation of transformer and mamba models for indoor localisation on edge devices. Scientific Reports 15, 10081, 2025.

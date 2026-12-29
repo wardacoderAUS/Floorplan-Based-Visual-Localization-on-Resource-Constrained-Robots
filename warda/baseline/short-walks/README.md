@@ -39,8 +39,8 @@ error ranges: [`results/summary.md`](results/summary.md).
 - **At 35 frames and fewer, UnLoc is about 25 points better.** The correction closes about a third of the
   gap at 15 frames (from 37 to 25 points), not all of it.
 - **Fusion is clearly better than one corrected network only at 35 frames.**
-- "Live" is UnLoc without post-processing. The post-processing looks back over the finished walk, which a
-  moving robot cannot do.
+- "Live" is UnLoc without post-processing. The post-processing corrects the last 10
+  positions together once the walk is over, so the earlier ones get help from photos taken later.
 - The UnLoc paper prints 94.6 for fusion at 50 frames; our run gives 84.6. The printed value is probably a
   typo, because 94.6% of 78 walks is not a whole number of walks.
 

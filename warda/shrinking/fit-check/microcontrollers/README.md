@@ -94,7 +94,7 @@ Effective int8 speed, scaled from published measurements:
 1. On these two boards, memory decides first: no current model fits, and quantization only
    gives 4×.
 2. The way forward is E9 part 2: train a small backbone (MobileNetV3-Small, or
-   MobileNetV3-Large with tiling) at a smaller input, int8. Distilling from F3Loc or UnLoc is
+   MobileNetV3-Large with tiling) at a smaller input, int8. Distilling from UnLoc (or F3Loc) is
    one way to do this.
 3. The floorplan lookup also has to be made small for these boards.
 4. These sizes are what the ports to these boards need (E10, E11).

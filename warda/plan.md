@@ -141,6 +141,19 @@ fits (for example MobileNetV3-Small at 320×240, int8, about 0.8 MB), and it nee
 floorplan lookup table (wall distances every 10 cm and 10°, float32) is 0.7 to 4.1 MB per test scene,
 so it also has to be made smaller there.
 
+## Next step: F3Loc first, UnLoc as the teacher (29 Dec, open for discussion)
+
+- **Start with F3Loc.** It is over 10 times smaller, loses nothing measurable in int8, and most of its
+  experiments are done. UnLoc needs fewer photos (88% of walks correct at 35 photos, against 62%), but each
+  photo would take about 6–10 s on the Jetson Nano, against 0.3–0.6 s (estimates).
+- **Use UnLoc only as the teacher for now.** It is about 25 points better on short walks, gives distances in the
+  same form as F3Loc, and says how sure it is. A teacher never runs on the robot, so its size does not matter.
+- **Maybe later: UnLoc with a small encoder** (Depth Anything V2 Small, 24.8 M parameters, already supported
+  by UnLoc's code), for the Pi 5 and the Jetson Nano. If it does not beat F3Loc on short walks at a similar size,
+  stop there.
+- **Constraints:** memory (1.5 MB on GAP9), speed (33 or 100 ms per photo, to be decided) and accuracy, which
+  also depends on the number of photos.
+
 ## Plan
 
 In order; each step says what it needs. Steps 1 to 6 need only Colab and Drive, so they can go
@@ -160,6 +173,16 @@ ahead before the board runs.
 5. **Test the cheap fix for small inputs:** rescale the 480×360 and 320×240 depths and re-score.
 6. **Add the F3Loc shrinking notebook and its R0 to R8 results** to [`shrinking/`](shrinking/).
 
+   *No training needed for the next two:*
+   - **Test PadLoc's matching and filter with F3Loc.** [PadLoc](https://github.com/mbookhahn/padloc) keeps
+     F3Loc's network and changes only what comes after it. Its paper reports 49.6% instead of 29.1% on
+     15-photo walks. Those numbers match F3Loc as released, so the gain with our corrected F3Loc (39.9%) is
+     not known. First reproduce their number, then corrected F3Loc in fp32 and int8. The wall distances are
+     already saved on Drive from the short-walks notebook, so no GPU should be needed.
+   - **Try 4-bit weights on F3Loc**, for the GAP9 only (the ESP32-P4's library offers 8 and 16 bits). By
+     calculation about 24 MB while running, still about 16 times too big for the GAP9. The experiment
+     measures the file size and the accuracy.
+
 **Board runs**
 
 7. **Pi 5 and Jetson Nano: memory first, then latency** (p50, p99, p99.9, max over at least 2,000
@@ -169,13 +192,17 @@ ahead before the board runs.
 
 **Shrinking part two: retraining, inshaAllah** (on the AUS HPC cluster, which has GPU nodes)
 
-9. **Fine-tune F3Loc mono at smaller inputs** (480×360, then 320×240), from the corrected model.
+9. **Choose the photo size: not decided yet.** Smaller photos save memory, but without retraining F3Loc's accuracy
+   collapses (one photo: 47.8% at 640×480, 27.6% at 480×360, 8.7% at 320×240). Not tested with UnLoc. After the
+   cheap test in step 5, train at 640×480, 480×360 and 320×240 and take the smallest size that meets the accuracy
+   targets. With MobileNetV3-Small in int8 they need about 2.5, 1.5 and 0.8 MB (estimates; the GAP9 has 1.5).
 10. **Train small backbones** (ResNet-18 to layer 3, MobileNetV3-Large and -Small,
-    EfficientNet-B0), distilled from the corrected F3Loc, each through the same steps: accuracy,
-    then int8, then the board kit. This gives the accuracy-against-size curve down to
+    EfficientNet-B0), each with and without a teacher (UnLoc first, corrected F3Loc for comparison), and
+    each through the same steps: accuracy, then int8, then the board kit. This gives the accuracy-against-size curve down to
     microcontroller budgets.
 11. **Make the floorplan lookup small** (fp16, int8, or computed from a vector floorplan) and
-    measure the accuracy cost.
+    measure the accuracy cost. The filter's
+    probability map is as big as the lookup, so it has to shrink too.
 
 **Microcontrollers and the anytime version, inshaAllah**
 
@@ -200,3 +227,11 @@ ahead before the board runs.
 
 Answered: is there GPU access beyond Colab for training? Yes, I have an account on the AUS HPC
 cluster. Logging in is in progress; GPU type and time limits still to be checked.
+
+**Real building: ESB at AUS, inshaAllah**
+
+14. **Get the ESB floorplan**, keep only the walls, and set its scale.
+15. **Record walks with known positions.** Keep separate walks for training and testing.
+16. **Test F3Loc and UnLoc as they are, fine-tune on ESB photos, and test again** on walks not used for
+    training. In UnLoc's paper about 200 photos of a new building were enough to go from 40 to 100% on
+    50-photo walks (only 5 walks, within 2 m). F3Loc stayed at 20% or less. We can use more photos.
