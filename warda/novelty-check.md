@@ -80,8 +80,8 @@ Done (Colab, or desk estimate where stated):
 2. **Corrected F3Loc baseline:** BatchNorm in evaluation mode, confirmed with the authors' own
    scripts. R@1m 36.6 → 47.0 on Gibson(f) (47.8 with re-estimated statistics) and 33.6 → 43.5 on
    Gibson(g); 33 → 35 of 37 walks. One corrected network does about as well at 1 m as the paper's
-   released fusion model, which uses three. On walks it adds about 15 points at 50 photos (70.5 → 85.9%) and
-   about 12 at 15 photos (28.4 → 39.9% of 268 walks).
+   released fusion model, which uses three. On walks it adds about 14 points at 50 photos (70.5 → 84.6%) and
+   about 11 at 15 photos (28.4 → 39.2% of 268 walks).
 3. **Compression measurements with causes:** fp16 is free (R@1m 47.7, 35 of 37 walks, 52 MB);
    smaller inputs collapse without retraining because depths are over-estimated about 1.6×
    at 320×240; the exported int8 model outputs only 31 distinct distances, none below 1.45 m

@@ -53,8 +53,8 @@ Correct position after a walk (%), same walks in every row:
   too small to be certain.
 - **int8 still loses nothing measurable,** at any walk length. The 100% at 100 photos is 37 walks instead of 35,
   too few to call it better.
-- **Most of the gap to UnLoc closes.** On 15-photo walks UnLoc was 25 points ahead; now it is 6.7 ± 6.6. At 20
-  photos or more there is no clear difference.
+- **A clear difference to UnLoc can no longer be shown.** On 15-photo walks UnLoc was 25 points ahead. Now it is
+  6.7 points, which may be chance (± 9.5 when counted by home). At 20 photos or more there is no clear difference either.
 - **But UnLoc gains from PadLoc too.** The PadLoc paper reports 73.1% for UnLoc with PadLoc on 15-photo walks. So
   UnLoc's distances are still better, and it is still the right teacher for a small network.
 
@@ -129,6 +129,9 @@ time. The second is a calculation for a simpler search with smaller numbers, whi
   (49.6% at 15 photos).
 - **The comparison is fair:** PadLoc uses every photo, while F3Loc's filter starts at the 4th. Starting PadLoc at
   the 4th photo too still gives 57.1% on 15-photo walks.
+- **The gain holds in different homes:** the walks come from only nine homes, so we also computed the margins by
+  home. The gain is then 18.7 ± 6.9 points ([all margins](results/margins_by_home.md)).
+- **int8 is simulated** on the GPU; real int8 still has to be confirmed on the boards.
 - **Live estimates only:** no position is corrected afterwards with later photos.
 - With our distances from F3Loc *as released*, PadLoc gives 46.3%, not the paper's 49.6%. The two sets of
   distances come from the same network but differ by 3 cm on average; we have not looked for the reason.

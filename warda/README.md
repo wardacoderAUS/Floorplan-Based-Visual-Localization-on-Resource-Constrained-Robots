@@ -44,7 +44,7 @@ We started with F3Loc as its authors released it and made it smaller step by ste
 | 3. fp16 | ~74 MB | ~96× too big | ~49× too big |
 | **4. int8** | **~37 MB** | **~48× too big** | **~25× too big** |
 | 5. int8 with smaller images | ~29 MB | ~38× too big | ~19× too big |
-| **Next: a new small network, trained** (MobileNetV3-Small, int8, at 320×240) | ~0.8 MB | just over | fits |
+| **Next: a new small network, trained** (MobileNetV3-Small, int8, at 320×240) | ~0.8 MB | just over | the network alone fits, but not together with PadLoc and the program code |
 
 - **From version 2 to version 4, F3Loc gets 4 times smaller with no measurable loss** of accuracy, on walks
   and on single photos. At 50 photos the difference is 2 walks out of 78, too few to call a loss.
@@ -86,7 +86,8 @@ position with the true one.
 - **File size:** how big the saved network is.
 - **Memory while running:** how much memory the board needs while the network works on one photo. It holds
   two things: the network itself, and the results each layer passes on to the next one. For int8 that is
-  about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. The floorplan table and the
+  about 26 + 11 = 37 MB. This is what has to fit on the board, not only the file. It is
+  the least memory needed: ONNX Runtime on Colab used 156 MB, because it does not try to save memory. The floorplan table and the
   filter's probability map are extra and not counted here.
 - **After a walk:** the robot takes 100, 50 or 15 photos while moving and combines them. A walk counts as
   correct if all of its last 10 estimated positions are less than 1 m from the true ones. This is the closest
@@ -118,15 +119,20 @@ microcontrollers, but one image would still take at least 16 s on the ESP32-P4 a
 ### Why this means retraining
 
 Smaller numbers (int8) are not enough, and smaller images fail without retraining. So the network itself has
-to be smaller, and a new network has to be trained. The best candidate, MobileNetV3-Small, fits GAP9 at
-320×240 and is just over the fast memory of the ESP32-P4. Its accuracy is not known until it is trained.
+to be smaller, and a new network has to be trained. The best candidate, MobileNetV3-Small, fits GAP9 on
+its own at 320×240 and is just over the fast memory of the ESP32-P4. Its accuracy is not known until it is trained.
 
 The floorplan table used for matching also has to shrink: it takes 0.7 to 4.1 MB per building in the test set,
 and the filter's probability map needs about as much again. PadLoc needs neither: with a 20 cm grid it would take
-about 0.55 MB in all (calculated). With the new network (0.8 MB) that is about 1.35 MB of the GAP9's 1.5 MB, before
-the program code, so it is tight.
+about 0.55 MB in all (calculated).
 
-**Measured on Colab:** accuracy and file sizes ([int8 details](shrinking/int8-fix/)). **Estimates, not yet
+**On the GAP9 this still does not fit all at once:** network 0.8 MB + PadLoc 0.55 MB + program code about 0.64 MB
+(the value of another project, MiND-SLAM) = **about 2.0 MB, against 1.5 MB.** Even if the network and PadLoc take turns using the
+same memory, it is about 1.75 MB. So part of the data has to go in slower memory, or the network has to be even smaller.
+
+**Measured on Colab:** accuracy and file sizes ([int8 details](shrinking/int8-fix/)). The int8 accuracy is
+*simulated*: numbers are rounded to int8, but computed in float on the GPU. Real int8 on Colab's processor gave distances 0.09 m
+different on average, so the accuracy still has to be confirmed on the boards. **Estimates, not yet
 measured on the boards:** memory while running, and speed ([microcontrollers](shrinking/fit-check/microcontrollers/), [Pi 5 and Jetson](shrinking/fit-check/pi5-jetson/)).
 
 ## How it works
@@ -165,7 +171,7 @@ Details: [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/).
    mention the setting. [Details](baseline/batchnorm-check/)
 3. **Short walks are still hard.** At 15 photos, corrected F3Loc succeeds on 40% of walks and the much
    larger UnLoc on 65%. From 50 photos on there is no clear difference. [Details](baseline/short-walks/) With PadLoc's
-   matching, F3Loc reaches 59%, and UnLoc is only 6.7 ± 6.6 points ahead. [Details](baseline/padloc/)
+   matching, F3Loc reaches 59%, and a clear difference to UnLoc can no longer be shown. [Details](baseline/padloc/)
 4. **UnLoc in int8 is 4 times smaller (315 MB),** but it loses 4 points on 15-photo walks and is still over
    10 times bigger than int8 F3Loc. [Details](shrinking/unloc-export/)
 5. **UnLoc's fp16 version, needed for the Jetson Nano, failed at first.** Most likely, two sums inside it are too

@@ -54,6 +54,9 @@ can run a layer in slices, which lowers this part.
 | MobileNetV3-Small | 640×480 | 0.3 MB | 2.2 MB | 2.5 MB | no | yes | no (yes with tiling) |
 | **MobileNetV3-Small** | **320×240** | **0.3 MB** | **0.5 MB** | **0.8 MB** | just over | yes | **yes** |
 
+- "yes" means that the network fits **on its own**. The matching step (PadLoc, about 0.55 MB) and the program code
+  (0.64 MB in MiND-SLAM) need the same memory. With MobileNetV3-Small that is about 2.0 MB, more than the 1.5 MB.
+- The final part in full precision is not counted; it adds about 0.2 MB in F3Loc.
 - Only UnLoc and F3Loc have trained weights today. Every other row needs training (E9 part 2).
 - UnLoc's activation figure is an estimate: one quarter of the measured fp32 working memory
   (~0.5 GB).

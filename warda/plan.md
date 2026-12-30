@@ -12,7 +12,7 @@ compared with published work is in [`novelty-check.md`](novelty-check.md).
   [`../meetings/2026-11-24_action_items.md`](../meetings/2026-11-24_action_items.md).
 - **Shrinking without retraining: done for F3Loc** (BatchNorm, fp16, int8, smaller inputs).
   The BatchNorm finding is confirmed with the authors' own scripts. int8 is repaired: 27 MB instead of
-  104, with no measurable loss. **UnLoc in int8 is done:** 315 MB instead of 1.2 GB; it loses 0 to 3 points on
+  104, with no measurable loss (int8 is simulated on the GPU, to be confirmed on the boards). **UnLoc in int8 is done:** 315 MB instead of 1.2 GB; it loses 0 to 3 points on
   walks of 20 photos or more and 4.1 ± 3.6 points on 15-photo walks. Its fp16 version failed; a fix is ready
   to test.
 - **Boards: nothing measured yet.** The board kit is ready. The Jetson we have is the **Jetson Nano**, not the
@@ -55,8 +55,9 @@ F3Loc is right from one photo only 47.8% of the time, so the photos of a walk ar
 uses walks of about 50 photos (85.9%).
 
 **A better matching step recovers part of that loss without training.** With PadLoc's matching, corrected F3Loc is
-correct on 58.6% of 15-photo walks instead of 39.9%, and int8 on 59.3%. UnLoc, with its own matching, is then only
-6.7 ± 6.6 points ahead.
+correct on 58.6% of 15-photo walks instead of 39.9%, and int8 on 59.3%. A clear difference to UnLoc
+can then no longer be shown (6.7 points, ± 9.5 when counted by home, see
+[margins](baseline/padloc/results/margins_by_home.md)).
 
 ### 1. Both baselines reproduce exactly
 
@@ -162,7 +163,9 @@ without the fix). Details: [`shrinking/unloc-export/`](shrinking/unloc-export/).
 | GAP9 | 1.5 MB L2 | seconds even if it fit | memory first |
 
 Quantization gives 4×; after it, F3Loc is still about 25× too big for the GAP9 and 48× for the ESP32-P4. Only a
-small backbone fits (for example MobileNetV3-Small at 320×240, int8, about 0.8 MB), and it needs training. The
+small backbone fits (for example MobileNetV3-Small at 320×240, int8, about 0.8 MB), and it needs training. Together with PadLoc (0.55 MB)
+and the program code (about 0.64 MB in MiND-SLAM) it is about 2.0 MB, more than the GAP9's 1.5 MB, so part of the
+data has to go in slower memory or the network has to be even smaller. The
 floorplan lookup table (wall distances every 10 cm and 10°, float32) is 0.7 to 4.1 MB per test scene, and the
 filter's probability map is about as big again. PadLoc needs neither, and is planned there with a 20 cm grid.
 
@@ -186,7 +189,8 @@ show a direction, not what to expect in ESB.
   better on short walks, gives 40 distances per photo like F3Loc, and says how sure it is about each one. A
   teacher never runs on the robot, so its size does not matter. How it works:
   1. UnLoc looks at each training photo once and gives its 40 distances and 40 uncertainties.
-  2. The small network (the student) looks at the same photo and gives its own 40 distances.
+  2. The small network (the student) looks at the same photo and gives its own 40 distances. F3Loc's design gives
+     one distance per 16 pixels of width, so only 20 at 320×240; the features are therefore widened to 40 columns.
   3. The student learns from the true distances and from UnLoc's answers, trusting UnLoc less where it is unsure.
   4. Only the student goes on the robot.
 
