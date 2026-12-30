@@ -28,6 +28,7 @@ warda/
     results/                      results table and run details (per-frame CSVs on Drive)
     batchnorm-check/              F3Loc is about 10 points better with one setting fixed (done, confirmed)
     short-walks/                  F3Loc on walks of 100 to 15 frames (done)
+    padloc/                       F3Loc with a better matching step, PadLoc: clear gain on short walks (done)
   second-baseline/     second localization method: UnLoc (done; all 10 Table 1 numbers match the paper)
     E2_UnLoc_Gibson_Colab.ipynb   full run on Colab, with outputs
     unloc-e2-logging.patch        our changes to UnLoc's test script (per-walk logs, checks)

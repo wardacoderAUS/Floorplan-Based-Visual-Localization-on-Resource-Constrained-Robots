@@ -10,8 +10,7 @@ large GPUs. A small robot has far less memory and computing power, so the networ
 question is how far they can be compressed and accelerated, and what limits them on each board: memory,
 speed, and/or accuracy.
 
-**The full progress report** (29 Dec 2026) is in [`progress-report/`](progress-report/): readable on GitHub as
-[Markdown](progress-report/README.md), or as the [IEEE-format PDF](progress-report/Thesis_Progress_Report_IEEE.pdf).
+All details are in the [progress report (PDF)](progress-report/Thesis_Progress_Report_IEEE.pdf).
 
 ## Main findings
 
@@ -20,6 +19,8 @@ speed, and/or accuracy.
    So a much smaller network has to be trained.
 2. **Accuracy drops as the robot takes fewer photos.** From 100-photo to 15-photo walks, F3Loc falls from
    94.6% to 39.9%, and UnLoc from 97.3% to 65.3%.
+3. **A better matching step helps short walks, without training.** With PadLoc instead of F3Loc's own matching,
+   corrected F3Loc is correct on 58.6% of 15-photo walks instead of 39.9%, and int8 still loses nothing.
 
 We started with F3Loc as its authors released it and made it smaller step by step:
 
@@ -52,9 +53,30 @@ We started with F3Loc as its authors released it and made it smaller step by ste
 - **Version 5 shows that smaller images do not work without retraining.** Whether they work after retraining is
   still open, so the photo size of the new network is not chosen yet (see [Next steps](#next-steps)).
 - **Short walks are the weak point.** After 15 photos F3Loc is correct on 40% of walks, and the much bigger
-  UnLoc on 65%. A new small network should close part of that gap, not only be small.
+  UnLoc on 65%. A better matching step raises F3Loc to 59% (next table).
 - **UnLoc in int8 loses more as walks get shorter:** 0 to 3 points on walks of 20 photos or more, and
   4.1 ± 3.6 points on 15-photo walks, exactly where UnLoc is most useful. F3Loc lost nothing measurable.
+
+**A better matching step (PadLoc), same network, no training**
+
+[PadLoc](baseline/padloc/) is a published method, not ours. It joins 5 photos into one small map of the walls before
+matching, while F3Loc matches one photo at a time. Its authors tested it with F3Loc as released and with UnLoc. We
+tested it with corrected F3Loc, with F3Loc in int8, and with a coarser grid to save memory.
+
+| Version | After a 100-photo walk | After a 50-photo walk | After a 15-photo walk |
+|---|---|---|---|
+| Corrected F3Loc, its own matching | 94.6% | 85.9% | 39.9% |
+| **Corrected F3Loc + PadLoc** | **94.6%** | **88.5%** | **58.6%** |
+| **int8 F3Loc + PadLoc** | **100%** | **89.7%** | **59.3%** |
+| int8 F3Loc + PadLoc, small-memory version (20 cm grid) | 94.6% | 88.5% | 53.7% |
+
+**Fewer photos also mean less computation,** because the network runs once per photo. With PadLoc, 35 photos are
+about as accurate (86.5%) as 50 photos without it (85.9%): about 30% less network computation.
+
+At 50 and 100 photos the differences are too small to be certain; at 15 photos the gain is clear (18.7 ± 6.6
+points). The small-memory version is meant for the microcontrollers: it would need about 0.55 MB in the largest
+test home (calculated), and it is still 13.4 ± 6.6 points better than int8 F3Loc's own matching on 15-photo walks.
+[Details](baseline/padloc/)
 
 ### What the columns mean
 
@@ -100,7 +122,9 @@ to be smaller, and a new network has to be trained. The best candidate, MobileNe
 320×240 and is just over the fast memory of the ESP32-P4. Its accuracy is not known until it is trained.
 
 The floorplan table used for matching also has to shrink: it takes 0.7 to 4.1 MB per building in the test set,
-and the filter's probability map needs about as much again.
+and the filter's probability map needs about as much again. PadLoc needs neither: with a 20 cm grid it would take
+about 0.55 MB in all (calculated). With the new network (0.8 MB) that is about 1.35 MB of the GAP9's 1.5 MB, before
+the program code, so it is tight.
 
 **Measured on Colab:** accuracy and file sizes ([int8 details](shrinking/int8-fix/)). **Estimates, not yet
 measured on the boards:** memory while running, and speed ([microcontrollers](shrinking/fit-check/microcontrollers/), [Pi 5 and Jetson](shrinking/fit-check/pi5-jetson/)).
@@ -114,7 +138,21 @@ camera image → network → distance to the walls → match against the floorpl
 - **What the images are matched against:** not the floorplan drawing itself, but a table of wall distances
   computed once from it, every 10 cm and every 10°.
 - **The output:** three numbers per photo: x and y in metres on the floorplan, and the heading.
-- **The network is the big, slow part,** so that is the part I shrink. The matching and the filter stay the same.
+- **The network is the big, slow part,** so that is the part I shrink. The matching and the filter are F3Loc's own, except in the PadLoc test.
+
+**With PadLoc** (tested): the network stays the same, and PadLoc replaces the last two steps.
+
+```
+camera image → F3Loc's network in int8 → distance to the walls → PadLoc: match and filter → position and heading
+```
+
+**The next version** (not built yet) also replaces the network with a small new one:
+
+```
+camera image → small new network → distance to the walls → PadLoc: match and filter → position and heading
+```
+
+PadLoc uses a 10 cm grid on the Pi 5 and Jetson Nano, and a 20 cm grid on the microcontrollers.
 
 Details: [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/).
 
@@ -126,7 +164,8 @@ Details: [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/).
    testing, the same weights are correct from one photo 47.0% of the time instead of 36.6%. The paper does not
    mention the setting. [Details](baseline/batchnorm-check/)
 3. **Short walks are still hard.** At 15 photos, corrected F3Loc succeeds on 40% of walks and the much
-   larger UnLoc on 65%. From 50 photos on there is no clear difference. [Details](baseline/short-walks/)
+   larger UnLoc on 65%. From 50 photos on there is no clear difference. [Details](baseline/short-walks/) With PadLoc's
+   matching, F3Loc reaches 59%, and UnLoc is only 6.7 ± 6.6 points ahead. [Details](baseline/padloc/)
 4. **UnLoc in int8 is 4 times smaller (315 MB),** but it loses 4 points on 15-photo walks and is still over
    10 times bigger than int8 F3Loc. [Details](shrinking/unloc-export/)
 5. **UnLoc's fp16 version, needed for the Jetson Nano, failed at first.** Most likely, two sums inside it are too
@@ -137,17 +176,21 @@ Details: [`shrinking/floorplan-and-output/`](shrinking/floorplan-and-output/).
 
 ## Next steps
 
-1. **Continue with F3Loc**, and **use UnLoc as the teacher** of a much smaller network (knowledge distillation).
-   UnLoc runs only during training, so its size does not matter. The new network is also trained without a
-   teacher, to compare.
-2. **Choose the photo size by training,** at 640×480, 480×360 and 320×240: the smallest size that still meets the
+1. **Continue with F3Loc together with PadLoc.** F3Loc's network predicts the wall distances, and PadLoc does the
+   matching and the filter. This is now our main pipeline: 10 cm grid on the Pi 5 and Jetson Nano, 20 cm on the
+   microcontrollers.
+2. **Make PadLoc small enough for the microcontrollers:** write its simpler search (about 0.55 MB by calculation)
+   and check that it finds the same positions.
+3. **Train a much smaller network with UnLoc as the teacher** (knowledge distillation), to replace F3Loc's network in
+   front of PadLoc. UnLoc runs only during training, so its size does not matter. The new network is also trained
+   without a teacher, to compare.
+4. **Choose the photo size by training,** at 640×480, 480×360 and 320×240: the smallest size that still meets the
    accuracy targets.
-3. **Test without training first:** PadLoc's matching and filter with our F3Loc (it targets short walks), and
-   4-bit weights for the GAP9.
-4. **Test UnLoc in fp16** with the fix, then **measure memory, then speed,** on the Pi 5 and the Jetson Nano.
-5. **Real building: ESB at AUS.** Get its floorplan, record walks with known positions, test, fine-tune on ESB
+5. **Test 4-bit weights** for the GAP9, without training, **and UnLoc in fp16** with the fix.
+6. **Measure on the Pi 5 and the Jetson Nano:** memory first, then speed, for F3Loc with PadLoc, then UnLoc.
+7. **Real building: ESB at AUS.** Get its floorplan, record walks with known positions, test, fine-tune on ESB
    photos, and test again.
-6. **Later:** a smaller UnLoc (Depth Anything V2 Small) for the Pi 5 and Jetson Nano, if it beats F3Loc on short walks.
+8. **Later:** a smaller UnLoc (Depth Anything V2 Small) for the Pi 5 and Jetson Nano, if it beats F3Loc on short walks.
 
 All steps in order, with what each needs: [`plan.md`](plan.md).
 
@@ -155,8 +198,8 @@ All steps in order, with what each needs: [`plan.md`](plan.md).
 
 | Folder or file | What is inside | Status |
 |---|---|---|
-| [`progress-report/`](progress-report/) | the full progress report: PDF, LaTeX and Markdown | 29 Dec 2026 |
-| [`baseline/`](baseline/) | F3Loc: reproduction, the setting check, short walks | done |
+| [`progress-report/`](progress-report/) | the full progress report: PDF and LaTeX | 30 Dec 2026 |
+| [`baseline/`](baseline/) | F3Loc: reproduction, the setting check, short walks, PadLoc's matching | done |
 | [`second-baseline/`](second-baseline/) | UnLoc: reproduction | done |
 | [`shrinking/`](shrinking/) | do the models fit the boards, int8, board kit, UnLoc export | in progress |
 | [`plan.md`](plan.md) | all findings and the next steps | |

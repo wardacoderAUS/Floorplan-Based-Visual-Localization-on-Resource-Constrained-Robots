@@ -39,11 +39,11 @@ g00090299@alumni.aus.edu}
 \IEEEauthorblockA{\textit{American University of Sharjah}\\
 Sharjah, United Arab Emirates\\
 ~\\
-Thesis progress draft, 29 December 2026}}
+Thesis progress draft, 30 December 2026}}
 \maketitle
 
 \begin{abstract}
-A robot can estimate its position indoors from a camera and the building's floorplan. Recent methods use large neural networks and report their speed on desktop hardware. Small robots, such as drones and home robots, however, carry boards with limited memory and computing power. We therefore investigate to what extent such a system can be compressed and accelerated, and which factors limit it on each of four small boards. We first reproduce two published methods, F3Loc and UnLoc. We then show that one setting in F3Loc's released test scripts lowers its single-photo accuracy by about 10 points. With this setting corrected, we store F3Loc in 8-bit integers (int8), which reduces the file from 104 to 27\,MB with no measurable loss in accuracy. Accuracy depends strongly on the number of photos the robot takes: F3Loc is correct on 94.6\% of 100-photo walks, but on only 40\% of 15-photo walks. UnLoc performs better on short walks, but its file is about 12 times larger and each photo requires about 17 times more computation. Even in int8, F3Loc exceeds the fast memory of the two target microcontrollers by a factor of about 25 (GAP9) and 48 (ESP32-P4). The next step is therefore to train a much smaller network that keeps the method of F3Loc and learns from UnLoc as its teacher. Accuracy is measured; memory and speed on the boards are estimates until they are measured.
+A robot can estimate its position indoors from a camera and the building's floorplan. Recent methods use large neural networks and report their speed on desktop hardware. Small robots, such as drones and home robots, however, carry boards with limited memory and computing power. We therefore investigate to what extent such a system can be compressed and accelerated, and which factors limit it on each of four small boards. We first reproduce two published methods, F3Loc and UnLoc. We then show that one setting in F3Loc's released test scripts lowers its single-photo accuracy by about 10 points. With this setting corrected, we store F3Loc in 8-bit integers (int8), which reduces the file from 104 to 27\,MB with no measurable loss in accuracy. Accuracy depends strongly on the number of photos the robot takes: F3Loc is correct on 94.6\% of 100-photo walks, but on only 40\% of 15-photo walks. Replacing its matching step with a published alternative, PadLoc, raises the latter to 59\% without training. UnLoc performs better on short walks, but its file is about 12 times larger and each photo requires about 17 times more computation. Even in int8, F3Loc exceeds the fast memory of the two target microcontrollers by a factor of about 25 (GAP9) and 48 (ESP32-P4). The next step is therefore to train a much smaller network that learns from UnLoc as its teacher and is combined with PadLoc. Accuracy is measured; memory and speed on the boards are estimates until they are measured.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -70,7 +70,7 @@ The main findings to date are as follows:
 \begin{enumerate}
 \item \textbf{F3Loc is more accurate than its released test scripts indicate.} These scripts leave one setting in training mode. Correcting it, without retraining, raises the accuracy of the single-photo network from 36.6 to 47.0\%, and its success rate on 50-photo walks from 70.5 to 85.9\%. The networks that use several photos gain about 2 to 5 points. The fusion model is unaffected, because it was already tested correctly (Section~\ref{sec:bn}).
 \item \textbf{F3Loc can be compressed by a factor of four without a measurable loss in accuracy.} Storing the network in 8-bit integers (int8) reduces the file from 104 to 27\,MB. The success rate on 100-photo walks remains at 94.6\%, and the single-photo accuracy changes by 0.3 points, which is within the margin of error (Section~\ref{sec:int8}).
-\item \textbf{Accuracy decreases as fewer photos are available.} When the walk is shortened from 100 to 15 photos, the success rate falls from 94.6 to 39.9\% for F3Loc and from 97.3 to 65.3\% for UnLoc (Section~\ref{sec:walks}).
+\item \textbf{Accuracy decreases as fewer photos are available.} When the walk is shortened from 100 to 15 photos, the success rate falls from 94.6 to 39.9\% for F3Loc and from 97.3 to 65.3\% for UnLoc. Part of this loss can be recovered without training: with the matching step of PadLoc~\cite{padloc}, F3Loc reaches 58.6\% on 15-photo walks (Section~\ref{sec:walks}).
 \item \textbf{int8 alone is insufficient for the microcontrollers.} F3Loc in int8 needs an estimated 37\,MB while running. This is about 25 times the fast memory of the GAP9 (1.5\,MB) and 48 times that of the ESP32-P4 (0.77\,MB). For UnLoc, the factors are about 300 and 500. The two small computers have sufficient memory, although the margin is small for UnLoc on the Jetson Nano. There, the estimated processing time is the limiting factor for both methods (Section~\ref{sec:main}).
 \end{enumerate}
 Based on these findings, we discuss how the two methods could be used (Section~\ref{sec:choice}), the design constraints (Section~\ref{sec:constraints}), and the next steps (Section~\ref{sec:next}).
@@ -96,7 +96,7 @@ From these methods, F3Loc and UnLoc were selected for three reasons. First, thei
 \subsection{Localization on Microcontrollers}
 Localization has already been demonstrated on microcontrollers, but not with a network that predicts wall distances from a camera. M\"uller et al.~\cite{muller} and Zimmerman et al.~\cite{zimmerman} run Monte Carlo localization, a filter of the type described above, entirely on a GAP9 carried by a nano-drone. M\"uller et al.\ use no camera and no neural network; time-of-flight sensors measure the distances to the walls directly. Zimmerman et al.\ do use a floorplan, but the distances are again measured by time-of-flight sensors. Their neural network only detects objects such as doors and tables, and these objects must first be marked in the floorplan by hand. In our case, the camera and the network replace the distance sensor, and an unmodified floorplan is sufficient.
 
-Other systems on the same chip solve different tasks. NanoSLAM~\cite{nanoslam} builds a map from time-of-flight sensors. LEVIO~\cite{levio} tracks motion from a camera and an inertial sensor at 20 frames per second, without a neural network. TinyDEVO~\cite{tinydevo} tracks motion from an event camera with a compressed neural network at about 1.2 frames per second. MiND-SLAM~\cite{mindslam}, published in December 2026, builds a map with a neural network at 1.9 frames per second and is evaluated on recordings with colour and depth. These systems determine how the robot has moved or what its surroundings look like. They do not determine where the robot is on an existing floorplan.
+Other systems on the same chip solve different tasks. NanoSLAM~\cite{nanoslam} builds a map from time-of-flight sensors. LEVIO~\cite{levio} tracks motion from a camera and an inertial sensor at 20 frames per second, without a neural network. TinyDEVO~\cite{tinydevo} tracks motion from an event camera with a compressed neural network at about 1.2 frames per second. MiND-SLAM~\cite{mindslam}, published in December 2026, builds a map with a neural network and tracks the camera at 1.9 frames per second. It requires a depth camera and starts from a known position. These systems determine how the robot has moved or what its surroundings look like. They do not determine where the robot is on an existing floorplan.
 
 \subsection{Small Depth Networks}
 A depth network estimates from a photo how far away the visible surfaces are. F3Loc and UnLoc are specialized depth networks: they estimate only the distance to the walls, with one value per image column. They are not small, however. Work on small depth networks is therefore relevant, because it shows how far such networks can be reduced and how this can be achieved.
@@ -130,7 +130,7 @@ M\"uller et al.~\cite{muller} & finds the position & measured map & no (distance
 \midrule
 LEVIO~\cite{levio} & tracks motion & none & no (+ inertial sensor) & no network & no network & GAP9\\
 TinyDEVO~\cite{tinydevo} & tracks motion & none & event camera & no & \yes & GAP9\\
-MiND-SLAM~\cite{mindslam} & builds a map & none & no (+ depth) & no & \yes & GAP9\\
+MiND-SLAM~\cite{mindslam} & builds a map, tracks the camera & none & no (+ depth) & no & \yes & GAP9\\
 DIAPASON~\cite{diapason} & classifies images, estimates depth & none & \yes & no & \yes & GAP9\\
 ZipDepth~\cite{zipdepth} & estimates depth & none & \yes & no & \yes{} (distilled) & Jetson, phone\\
 \midrule
@@ -145,7 +145,7 @@ ZipDepth~\cite{zipdepth} & estimates depth & none & \yes & no & \yes{} (distille
 \section{Localization Pipelines}
 \label{sec:pipelines}
 
-Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) UnLoc as published, (c) F3Loc and (d) UnLoc after our conversion to int8, and (e) the next version, which combines the two: it keeps the method of F3Loc and learns from UnLoc. All five follow the same steps: photo, wall distances, matching, filter, and position. They differ mainly in the network. The next version is explained step by step in Section~\ref{sec:proposed}.
+Fig.~\ref{fig:pipelines} shows six versions of the pipeline: (a) F3Loc and (b) UnLoc as published, (c) F3Loc and (d) UnLoc after conversion to int8, (e) F3Loc in int8 with the matching step of PadLoc~\cite{padloc}, and (f) the next version, which predicts the wall distances as F3Loc does, learns from UnLoc, and uses the matching step of PadLoc~\cite{padloc}. All six follow the same steps: photo, wall distances, matching, filter, and position. They differ mainly in the network. The next version is explained step by step in Section~\ref{sec:proposed}.
 
 \begin{figure*}[!t]
 \centering
@@ -167,7 +167,7 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \node[b,minimum width=17mm] (a7) at (166,0){Position,\\heading};
 \foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](a\i)--(a\j);}
 % UnLoc
-\begin{scope}[yshift=-26mm]
+\begin{scope}[yshift=-22mm]
 \node[t] at (0,9.5){(b) UnLoc as published: 1.2 GB};
 \node[b,minimum width=17mm] (b1) at (8.5,0){Photo, resized\\$686\times518$};
 \node[n,minimum width=26mm,line width=1.8pt] (b2) at (35,0){Depth Anything V2 L\\304 M, not retrained};
@@ -179,8 +179,8 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](b\i)--(b\j);}
 \end{scope}
 % today
-\begin{scope}[yshift=-52mm]
-\node[t] at (0,9.5){(c) F3Loc in int8 (ours): 27 MB};
+\begin{scope}[yshift=-44mm]
+\node[t] at (0,9.5){(c) F3Loc converted to int8: 27 MB};
 \node[b,minimum width=17mm] (c1) at (8.5,0){Photo\\$640\times480$};
 \node[n,minimum width=26mm] (c2) at (35,0){ResNet-50\\\textbf{in int8}};
 \node[n,minimum width=23mm] (c3) at (64,0){Attention, kept in\\full precision};
@@ -191,8 +191,8 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](c\i)--(c\j);}
 \end{scope}
 % unloc int8
-\begin{scope}[yshift=-78mm]
-\node[t] at (0,9.5){(d) UnLoc in int8 (ours): 315 MB};
+\begin{scope}[yshift=-66mm]
+\node[t] at (0,9.5){(d) UnLoc converted to int8: 315 MB};
 \node[b,minimum width=17mm] (e1) at (8.5,0){Photo, resized\\$686\times518$};
 \node[n,minimum width=26mm,line width=1.8pt] (e2) at (35,0){Depth Anything V2 L\\\textbf{in int8}};
 \node[n,minimum width=23mm] (e3) at (64,0){Attention, kept in\\full precision};
@@ -202,24 +202,34 @@ Fig.~\ref{fig:pipelines} shows five versions of the pipeline: (a) F3Loc and (b) 
 \node[b,minimum width=17mm] (e7) at (166,0){Position,\\heading};
 \foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](e\i)--(e\j);}
 \end{scope}
+% padloc
+\begin{scope}[yshift=-88mm]
+\node[t] at (0,9.5){(e) F3Loc in int8 with PadLoc, tested: 27 MB};
+\node[b,minimum width=17mm] (f1) at (8.5,0){Photo\\$640\times480$};
+\node[n,minimum width=26mm] (f2) at (35,0){ResNet-50\\in int8};
+\node[n,minimum width=23mm] (f3) at (64,0){Attention, kept in\\full precision};
+\node[n,minimum width=26mm] (f4) at (93,0){Distances, kept in\\full precision};
+\node[b,minimum width=43.5mm,draw=black,line width=1.2pt] (f5) at (131.75,0){\textbf{PadLoc: match and filter}\\grid of 10\,cm or 20\,cm};
+\node[b,minimum width=17mm] (f7) at (166,0){Position,\\heading};
+\foreach \i/\j in {1/2,2/3,3/4,4/5,5/7}{\draw[a](f\i)--(f\j);}
+\end{scope}
 % proposed
-\begin{scope}[yshift=-104mm]
-\node[t] at (0,9.5){(e) Next version, not yet built: about 0.3 MB};
+\begin{scope}[yshift=-110mm]
+\node[t] at (0,9.5){(f) Next version, not yet built: about 0.3 MB};
 \node[p,minimum width=17mm] (d1) at (8.5,0){Photo, size\\to be chosen};
 \node[p,minimum width=26mm] (d2) at (35,0){Small network, int8\\e.g.\ MobileNetV3-S};
 \node[p,minimum width=23mm] (d3) at (64,0){Attention, kept in\\full precision};
 \node[p,minimum width=26mm] (d4) at (93,0){Distances, kept in\\full precision};
-\node[p,minimum width=22mm] (d5) at (121.5,0){Match with a\\smaller table};
-\node[p,minimum width=16mm] (d6) at (145,0){Filter};
+\node[p,minimum width=43.5mm] (d5) at (131.75,0){PadLoc: match and filter\\grid of 10\,cm or 20\,cm};
 \node[p,minimum width=17mm] (d7) at (166,0){Approximate,\\then refined};
-\foreach \i/\j in {1/2,2/3,3/4,4/5,5/6,6/7}{\draw[a](d\i)--(d\j);}
+\foreach \i/\j in {1/2,2/3,3/4,4/5,5/7}{\draw[a](d\i)--(d\j);}
 \node[p,minimum width=72mm,minimum height=7mm] (d8) at (64,-14){Teacher: UnLoc, only during training, never on the robot};
 \draw[a,dashed,corange](d8.north -| d2)--(d2.south);
 \draw[a,dashed,corange](d8.north -| d3)--(d3.south);
 \draw[a,dashed,corange](d8.north -| d4)--(d4.south);
 \end{scope}
 \end{tikzpicture}
-\caption{The two published pipelines, our int8 versions of both, and the next version. In all versions, the network processes one photo at a time, and the filter combines the photos of a walk. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e.\ without the final correction of (b).}
+\caption{The two published pipelines (a, b), both converted to int8 (c, d), F3Loc in int8 with PadLoc (e), and the next version (f). In all versions, the network processes one photo at a time, and the filter combines the photos of a walk. Blue: the network. Orange and dashed: not built yet. Version (d) is evaluated live, i.e.\ without the final correction of (b).}
 \label{fig:pipelines}
 \end{figure*}
 
@@ -255,7 +265,7 @@ A position is considered \emph{correct} if it lies less than 1\,m from the true 
 \item \textbf{From one photo:} the share of single photos that yield a correct position (R@1m), also called the single-photo accuracy. This metric evaluates the network alone on many more samples, and is therefore the most sensitive to small losses.
 \end{itemize}
 
-All tests use the Gibson floorplan data released with F3Loc, which contains simulated homes, on its nine official test scenes. Single photos are taken from a set with mostly forward motion (2,007 samples) and a set with general motion (4,014 samples). There are 37, 78, 111, 200 and 268 walks of 100, 50, 35, 20 and 15 photos, respectively. Values such as $\pm2.1$ denote 95\% intervals. Differences are computed on the same photos or walks. All experiments were run on a Tesla T4 on Google Colab.
+All tests use the Gibson floorplan data released with F3Loc, which contains simulated homes, on its nine official test scenes. Single photos are taken from a set with mostly forward motion (2,007 samples) and a set with general motion (4,014 samples). There are 37, 78, 111, 200 and 268 walks of 100, 50, 35, 20 and 15 photos, respectively. Values such as $\pm2.1$ denote 95\% intervals. Differences are computed on the same photos or walks. All experiments were run on Google Colab, on a Tesla T4 or, for PadLoc, on its processor.
 
 \section{Reproduction of the Two Methods}
 Before any modification, the correctness of our setup had to be verified. Both methods were run with the authors' code and released weights (Table~\ref{tab:repro}). For F3Loc, all 26 comparable values agree within 0.1 points. For UnLoc, all 10 success rates are identical to those in the paper.
@@ -440,7 +450,60 @@ UnLoc live $-$ corrected & $+6.4\pm6.5$ & $+26.1\pm8.2$ & $+25.4\pm5.8$\\
 \item \textbf{Short walks are the main weakness of F3Loc.} From 50 photos onwards, there is no clear difference between F3Loc and the 12 times larger UnLoc. At 35 photos or fewer, UnLoc is about 25 points better.
 \end{itemize}
 
-F3Loc is therefore suitable for a robot that can take about 50 photos. With fewer photos, more accurate distance estimates are required.
+With its own matching step, F3Loc is therefore suitable for a robot that can take about 50 photos. For shorter walks, a better matching step or more accurate distance estimates are required.
+
+\subsection{Replacing the Matching Step}
+\label{sec:padloc}
+The first of these two options was tested with PadLoc~\cite{padloc}. PadLoc replaces the matching step and the filter, but keeps the network, and it requires no training. We applied its public code, unchanged, to the wall distances already predicted by F3Loc. The authors tested PadLoc with F3Loc as released and with UnLoc, both in full precision. We test it with corrected F3Loc and with F3Loc in int8. As a check, we first processed the distances published by the authors and obtained their reported success rates at all five walk lengths. Table~\ref{tab:padloc} shows the results.
+
+\begin{table}[!t]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Success rate with two matching steps (\%), on the same walks}
+\label{tab:padloc}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Photos in the walk & 100 & 50 & 35 & 20 & 15\\
+\midrule
+F3Loc corrected, own matching & 94.6 & 85.9 & 62.2 & 44.5 & 39.9\\
+\textbf{F3Loc corrected, PadLoc} & \textbf{94.6} & \textbf{88.5} & \textbf{86.5} & \textbf{66.5} & \textbf{58.6}\\
+F3Loc int8, own matching & 94.6 & 83.3 & 63.1 & 44.0 & 40.3\\
+\textbf{F3Loc int8, PadLoc} & \textbf{100} & \textbf{89.7} & \textbf{83.8} & \textbf{64.0} & \textbf{59.3}\\
+UnLoc live, own matching & 97.3 & 92.3 & 88.3 & 70.5 & 65.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{The gain is clear on short walks.} It amounts to $24.3\pm9.7$ points on 35-photo walks and $18.7\pm6.6$ points on 15-photo walks. On longer walks, the differences are within the margin of error. PadLoc joins five photos into one local map before matching, whereas F3Loc matches each photo separately. In the authors' tests with UnLoc, matching each photo separately reached only 10.8\% on 15-photo walks, compared with 73.1\% for the complete method~\cite{padloc}.
+\item \textbf{int8 still causes no measurable loss.} The value of 100\% corresponds to 37 instead of 35 successful walks, a difference too small to be conclusive.
+\item \textbf{Most of the difference to UnLoc disappears.} On 15-photo walks, UnLoc with its own matching step is $6.7\pm6.6$ points ahead, compared with 25 points before. UnLoc, however, also benefits from PadLoc: its authors report 73.1\% for this combination. The distances predicted by UnLoc therefore remain more accurate. UnLoc serves only as the teacher during training and does not run on the robot; its combination with PadLoc is therefore not required for the next version.
+\end{itemize}
+
+PadLoc uses all photos of a walk, whereas the filter of F3Loc starts at the fourth. When PadLoc also starts at the fourth photo, the success rate on 15-photo walks is 57.1\%, so this difference does not explain the gain. The single-photo accuracy is unaffected, because PadLoc requires a walk. 
+
+\emph{Reducing the memory of PadLoc.} PadLoc divides the floorplan into squares of $10\times10$\,cm. In our largest test home, its search would need about 14.8\,MB, even if only one group of five photos is kept at a time. This is too much for the microcontrollers. We therefore repeated the test with larger squares and with the floorplan stored in 1 byte per square (Table~\ref{tab:grid}).
+
+\begin{table}[!t]
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\caption{F3Loc in int8: success rate (\%) and memory of the matching step for different grids}
+\label{tab:grid}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+& \multicolumn{5}{c}{Photos in the walk} & \multicolumn{2}{c}{Memory (MB)}\\
+\cmidrule(lr){2-6}\cmidrule(l){7-8}
+Matching & 100 & 50 & 35 & 20 & 15 & own & simpler\\
+\midrule
+F3Loc's own & 94.6 & 83.3 & 63.1 & 44.0 & 40.3 & & \\
+PadLoc, 10\,cm & 100 & 89.7 & 83.8 & 64.0 & 59.3 & 14.8 & 1.73\\
+PadLoc, 15\,cm & 97.3 & 89.7 & 83.8 & 59.5 & 53.0 & 6.6 & 0.87\\
+\textbf{PadLoc, 20\,cm, 1 byte} & \textbf{94.6} & \textbf{88.5} & \textbf{75.7} & \textbf{58.0} & \textbf{53.7} & \textbf{3.8} & \textbf{0.55}\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}\parbox{\columnwidth}{\centering\scriptsize Memory in the largest test home. Own: PadLoc's own search, derived from one search measured on Colab. Simpler: calculated for a direct search with small numbers, not built yet.}
+\end{table}
+
+With a grid of 20\,cm, the success rate on 15-photo walks decreases by $5.6\pm5.7$ points, but remains $13.4\pm6.6$ points above that of F3Loc's own matching step. Storing the floorplan in 1 byte per square causes no further loss. A grid of 15\,cm is not clearly better on these walks, but requires more memory. The settings of PadLoc that are counted in squares must be scaled with the grid; otherwise, only 70\% of the 100-photo walks succeed. We therefore select 10\,cm for the two small computers and 20\,cm for the microcontrollers. The speed on the boards has not been measured yet.
 
 We also identified a probable typographical error in the UnLoc paper. It lists 94.6\% for F3Loc fusion on 50-photo walks, whereas we obtain 84.6\%. With 78 walks, 94.6\% is not a possible result, while 84.6\% corresponds to exactly 66 walks. The authors have not confirmed this.
 
@@ -551,7 +614,7 @@ GAP9 & 1.5\,MB & does not fit & does not fit & \textbf{memory}\\
 {\footnotesize $^{*}$To be confirmed. For the microcontrollers, the fast on-chip memory is given.}
 \end{table}
 
-In summary, storing numbers with fewer bytes is not sufficient, and smaller photos fail without training. The remaining option is a smaller network, which has to be trained. The floorplan table must be reduced as well: it occupies 0.7 to 4.1\,MB for each of the nine test buildings, and the probability map of the filter needs about the same amount again (Section~\ref{sec:output}).
+In summary, storing numbers with fewer bytes is not sufficient, and smaller photos fail without training. The remaining option is a smaller network, which has to be trained. The memory of the matching step must be reduced as well: the floorplan table occupies 0.7 to 4.1\,MB for each of the nine test buildings, and the probability map of the filter needs about the same amount again (Section~\ref{sec:output}).
 
 \section{Comparison of F3Loc and UnLoc}
 \label{sec:choice}
@@ -571,10 +634,10 @@ Accuracy loss in int8 & \textbf{none measurable} & 0 to 3 points on longer walks
 100-photo and 50-photo walks & 94.6\% and 85.9\% & 97.3\% and 92.3\% (no clear difference)\\
 35-photo and 15-photo walks & 62.2\% and 39.9\% & \textbf{88.3\% and 65.3\%}\\
 Jetson Nano, time per photo (estimate) & \textbf{\ap 0.3--0.6\,s} & \ap 6--10\,s\\
-Time to determine its position (estimate) & \textbf{\ap 15--30\,s} for 50 photos (86\%) & \ap 3.5--6\,min for 35 photos (88\%)\\
+Time to determine its position (estimate) & \textbf{\ap 15--30\,s} for 50 photos; PadLoc: 35 photos & \ap 3.5--6\,min for 35 photos (88\%)\\
 Provides an uncertainty & no & \textbf{yes}\\
 \midrule
-Experiments done & reproduction, BatchNorm check, fp16, int8 with its causes, smaller photos, short walks & reproduction, short walks, int8\\
+Experiments done & reproduction, BatchNorm check, fp16, int8 with its causes, smaller photos, short walks, PadLoc & reproduction, short walks, int8\\
 Still open & boards, training & fp16, BatchNorm check, smaller photos, boards\\
 \bottomrule
 \end{tabular}
@@ -586,7 +649,7 @@ UnLoc is also difficult to compress further. Its encoder contains more than 99\%
 
 These results lead to three next steps.
 
-\textbf{First: continue with F3Loc.} It is smaller and faster, shows no measurable loss in int8, and most of its experiments are complete. It can be deployed on the two small computers without further changes. The microcontrollers require the smaller network of Section~\ref{sec:next}, which retains the method of F3Loc.
+\textbf{First: continue with F3Loc and PadLoc.} F3Loc is smaller and faster and shows no measurable loss in int8. PadLoc improves it on short walks without training (Section~\ref{sec:padloc}). By our estimates, both fit in the memory of the two small computers. The microcontrollers require the simpler search and the smaller network of Section~\ref{sec:next}, which replaces the network of F3Loc in front of PadLoc.
 
 \textbf{Second: use UnLoc as a teacher.} A teacher is needed only during training and never runs on the robot, so its size is not a limitation (Section~\ref{sec:next}). For this purpose, UnLoc only has to work at full size, which it does.
 
@@ -596,11 +659,11 @@ These results lead to three next steps.
 \label{sec:constraints}
 Before a network is selected, the requirements it must satisfy are defined. Our results lead to three constraints:
 
-\textbf{Memory.} On the microcontrollers, the network, the intermediate results of its layers, the floorplan table and the probability map of the filter should fit in fast memory: 1.5\,MB on the GAP9 and 0.77\,MB on the ESP32-P4. Anything that does not fit has to be placed in slower memory.
+\textbf{Memory.} On the microcontrollers, the network, the intermediate results of its layers, the floorplan table and the probability map of the filter should fit in fast memory: 1.5\,MB on the GAP9 and 0.77\,MB on the ESP32-P4. Program code also occupies this memory: in MiND-SLAM~\cite{mindslam}, code and static data require 0.64\,MB of the 1.5\,MB. The memory available to the network is therefore smaller than the nominal capacity. Anything that does not fit has to be placed in slower memory. MiND-SLAM keeps up to 2.7\,MB there and still processes 1.9 frames per second at 56\,mW.
 
 \textbf{Speed.} The time limit per photo has not been fixed yet. Limits of 33\,ms and 100\,ms are considered; the choice is still to be made.
 
-\textbf{Accuracy.} Accuracy depends on the network \emph{and} on the number of photos. A single photo is not sufficient: even corrected F3Loc is correct in only 47.8\% of cases. We therefore always combine the photos of a walk, and use walks of about 50 photos (85.9\%) as the operating point for F3Loc. This links accuracy to speed: the time needed to determine a position is the number of photos multiplied by the time per photo. With 50 photos, a limit of 100\,ms results in 5\,s, and a limit of 33\,ms in about 1.7\,s.
+\textbf{Accuracy.} Accuracy depends on the network \emph{and} on the number of photos. A single photo is not sufficient: even corrected F3Loc is correct in only 47.8\% of cases. We therefore always combine the photos of a walk, and use walks of about 50 photos (85.9\%) as the operating point for F3Loc. This links accuracy to speed: the time needed to determine a position is the number of photos multiplied by the time per photo. With 50 photos, a limit of 100\,ms results in 5\,s, and a limit of 33\,ms in about 1.7\,s. PadLoc reduces the number of photos: with 35 photos it reaches 86.5\%, about the same as F3Loc's own matching with 50. This corresponds to 30\% less network computation, whereas a smaller network reduces the time per photo.
 
 These three constraints conflict with one another. A smaller network reduces memory and time, but predicts less accurate distances and therefore requires more photos. Table~\ref{tab:targets} lists possible targets, which are still to be agreed.
 
@@ -614,8 +677,8 @@ Constraint & Possible target & F3Loc in int8 today\\
 \midrule
 Memory (GAP9) & at most 1.5\,MB & \ap 37\,MB\\
 Time per photo & at most 100\,ms (or 33\,ms) & \ap 0.2\,s (Raspberry Pi 5)\\
-50-photo walks & at least 80\% correct & 83.3\%\\
-15-photo walks & at least 40\% correct & 40.3\%\\
+50-photo walks & at least 80\% correct & 83.3\% (PadLoc: 89.7\%)\\
+15-photo walks & at least 40\% correct & 40.3\% (PadLoc: 59.3\%)\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -626,15 +689,15 @@ This section describes the next steps. None of them has been carried out yet, an
 
 \subsection{Next Version of the Pipeline}
 \label{sec:proposed}
-Fig.~\ref{fig:pipelines}e shows the next version of the pipeline. Two phases must be distinguished: training, which takes place once on a computer, and operation on the robot.
+Fig.~\ref{fig:pipelines}f shows the next version of the pipeline. Two phases must be distinguished: training, which takes place once on a computer, and operation on the robot.
 
 \emph{On the robot,} each photo passes through the following steps:
 \begin{enumerate}
 \item \textbf{Photo.} The photo is reduced to a size that is still to be chosen (Section~\ref{sec:size}).
 \item \textbf{Small network.} MobileNetV3-Small, stored in int8, replaces ResNet-50 and extracts the image features.
 \item \textbf{Attention and distances.} These two parts keep the form they have in F3Loc and remain in full precision. They convert the features into 40 wall distances.
-\item \textbf{Matching.} The distances are compared with a smaller floorplan table, described below.
-\item \textbf{Filter and position.} The filter combines the photos of the walk. An approximate position is available first and is refined while time remains.
+\item \textbf{Matching.} PadLoc compares the walls predicted from five photos with the walls of the floorplan (Section~\ref{sec:padloc}). It uses a grid of 10\,cm on the two small computers and 20\,cm on the microcontrollers, and requires no table of wall distances.
+\item \textbf{Filter and position.} The filter of PadLoc combines the photos of the walk and keeps at most ten candidate positions instead of a probability map. An approximate position is available first and is refined while time remains.
 \end{enumerate}
 
 \emph{During training,} the small network is the student and UnLoc is the teacher:
@@ -642,15 +705,17 @@ Fig.~\ref{fig:pipelines}e shows the next version of the pipeline. Two phases mus
 \item UnLoc processes every training photo once, at its full size. Its 40 distances and 40 uncertainties are stored.
 \item The student processes the same photo at the smaller size and predicts its own 40 distances.
 \item These are compared with the true distances and with those of UnLoc. The differences form the training error (Section~\ref{sec:distill}).
-\item All three parts of the student, i.e.\ the small network, the attention and the choice of distances, are adjusted to reduce this error. This is what the three arrows from the teacher in Fig.~\ref{fig:pipelines}e represent. UnLoc itself does not change.
+\item All three parts of the student, i.e.\ the small network, the attention and the choice of distances, are adjusted to reduce this error. UnLoc itself does not change.
 \end{enumerate}
-The steps are repeated over all training photos. Afterwards, UnLoc is no longer needed: only the student is copied to the robot.
+After training, only the student is copied to the robot.
 
-\emph{Smaller floorplan table.} The current table stores a distance in 4 bytes for every 10\,cm and 10$^\circ$. Two reductions are possible. Storing each distance in 1 byte makes the table 4 times smaller, and a spacing of 20\,cm instead of 10\,cm makes it another 4 times smaller. The largest table of our test buildings would shrink from 4.1 to about 0.26\,MB. The probability map, with 2 bytes per value on the same 20\,cm grid, would need about 0.51\,MB. Together, this is about 0.77\,MB for the largest building and 0.13\,MB for the smallest, compared with the 0.7\,MB that remain on the GAP9 if $320\times240$ photos are used. These values are calculated; the effect on accuracy has to be tested.
+\emph{Memory of the matching step.} On a grid of 20\,cm, PadLoc would need about 0.55\,MB for our largest test home and 0.33\,MB for the smallest, provided that its search is replaced by the simpler one of Table~\ref{tab:grid}. Together with a network of 0.8\,MB, this amounts to about 1.35\,MB of the 1.5\,MB on the GAP9, before the program code is counted. Part of the data may therefore have to be placed in slower memory.
+
+\emph{Alternative: a smaller floorplan table.} If the simpler search does not reach the same accuracy, the matching step of F3Loc can be used with a smaller table. With 1 byte per distance and a spacing of 20\,cm, the largest table would shrink from 4.1 to about 0.26\,MB, and the probability map would need about 0.51\,MB. Both values are calculated, and the accuracy is untested.
 
 \subsection{Design Decisions}
 \begin{itemize}
-\item \textbf{Memory requires a small network and favours small photos.} Table~\ref{tab:cand} lists the candidates. With $320\times240$ photos in int8, MobileNetV3-Small~\cite{mbv3} would need about 0.8\,MB. This would leave about 0.7\,MB on the GAP9 for the floorplan table and the probability map together, and would slightly exceed the fast memory of the ESP32-P4.
+\item \textbf{Memory requires a small network and favours small photos.} Table~\ref{tab:cand} lists the candidates. With $320\times240$ photos in int8, MobileNetV3-Small~\cite{mbv3} would need about 0.8\,MB. This would leave about 0.7\,MB on the GAP9 for the matching step and the program code, and would slightly exceed the fast memory of the ESP32-P4.
 \item \textbf{Speed leads to the same choice.} By our estimate, both MobileNetV3 versions could meet 100\,ms on the GAP9, and the small version could also meet 33\,ms.
 \item \textbf{Accuracy requires training,} because smaller photos and new networks do not work without it.
 \item \textbf{The final part remains in full precision,} because int8 severely degrades it (Section~\ref{sec:int8}).
@@ -688,7 +753,7 @@ The photo size cannot be fixed yet, because memory and accuracy point in opposit
 & $320\times240$ & $480\times360$ & $640\times480$\\
 \midrule
 Memory, network only & \ap 0.8\,MB & \ap 1.5\,MB & \ap 2.5\,MB\\
-Left on the GAP9 (1.5\,MB) & \ap 0.7\,MB & none & does not fit\\
+Left on the GAP9 (before code) & \ap 0.7\,MB & none & does not fit\\
 Time per photo, GAP9 & \ap 10\,ms & \ap 24\,ms & \ap 42\,ms\\
 \midrule
 F3Loc, 100-photo walks & 13.5\% & 73.0\% & 94.6\%\\
@@ -709,7 +774,7 @@ UnLoc is not affected as the teacher, because it always processes the full-size 
 \label{sec:distill}
 The small network is to be trained with \emph{knowledge distillation}~\cite{hinton}. The small network, called the student, learns from the true distances and from the predictions of a larger network, called the teacher. UnLoc appears more suitable as the teacher than F3Loc for three reasons:
 \begin{itemize}
-\item \textbf{It performs better where F3Loc is weak.} On walks of 35 photos or fewer, it is about 25 points ahead. F3Loc cannot provide this knowledge.
+\item \textbf{It performs better where F3Loc is weak.} On walks of 35 photos or fewer, it is about 25 points ahead when both methods use their own matching step. F3Loc cannot provide this knowledge.
 \item \textbf{Its predictions have the same form.} Both networks output 40 distances per photo, so the student can learn from them directly.
 \item \textbf{It provides uncertainties.} The student can give less weight to predictions about which the teacher is uncertain.
 \end{itemize}
@@ -726,14 +791,14 @@ It is not certain that a teacher is beneficial, since Gibson already provides th
 \subsection{Order of the Steps and Their Basis in the Literature}
 The first two steps need no training.
 \begin{enumerate}
-\item \textbf{A better filter for short walks.} PadLoc~\cite{padloc} replaces the matching and the filter, but keeps the network. With F3Loc's released network, its authors report 49.6\% instead of 29.1\% on 15-photo walks. Their F3Loc results correspond to the released test setting, so the gain with corrected F3Loc is not known. The code is public. We will first reproduce their result and then apply it to corrected F3Loc in fp32 and int8, at all walk lengths.
+\item \textbf{A simpler search for PadLoc.} The search is rewritten for the microcontrollers with small numbers and without Fourier transforms. It has to reach the accuracy of Table~\ref{tab:grid} with about 0.55\,MB. Its processing time is then measured on the boards.
 \item \textbf{F3Loc with 4-bit weights.} The file size, the estimated memory and the accuracy are determined in the same way as for int8. The final part remains in full precision. This applies to the GAP9 only.
 \item \textbf{Verification of the training.} F3Loc is retrained unchanged. The result should be close to 47.8\% from one photo.
 \item \textbf{Photo size.} The three steps of Section~\ref{sec:size} are carried out, first with F3Loc and then with the small network. The first of them needs no training.
 \item \textbf{Smaller networks with a teacher.} ZipDepth~\cite{zipdepth} trained a small depth network in this way. A study on radio signals~\cite{tinymlloc} reported little gain, which is a further reason to train both with and without a teacher.
-\item \textbf{int8, during training if needed.} If int8 reduces accuracy, int8 rounding can be simulated during training~\cite{jacob}, as in MiND-SLAM~\cite{mindslam} for the GAP9.
-\item \textbf{A smaller floorplan table and probability map.} M\"uller et al.~\cite{muller} already store their map with fewer bits on the GAP9. PadLoc~\cite{padloc} needs no probability map, because its filter keeps at most ten candidate positions.
-\item \textbf{Board measurements.} Memory is measured first, followed by speed. F3Loc in int8 and fp16 can already be measured on the two small computers, independently of the training.
+\item \textbf{int8, during training if needed.} If int8 reduces accuracy, int8 rounding can be simulated during training~\cite{jacob}.
+\item \textbf{A smaller floorplan table and probability map,} if the simpler search of PadLoc is not sufficient. M\"uller et al.~\cite{muller} already store their map with fewer bits on the GAP9.
+\item \textbf{Board measurements.} Memory is measured first, followed by speed. F3Loc in int8 and fp16, combined with PadLoc, can already be measured on the two small computers, independently of the training.
 \item \textbf{An anytime version.} An approximate position is provided quickly and refined while time remains. Coarse-to-fine approaches are known in floorplan localization~\cite{c2f}, but we found no version with a time limit.
 \item \textbf{UnLoc with the small encoder,} as described in Section~\ref{sec:choice}.
 \end{enumerate}
@@ -781,13 +846,12 @@ Complete retraining is therefore not planned for each new building, but fine-tun
 \item \textbf{All our tests use simulated homes.} Published results show that accuracy can fall sharply in a real building that was not used for training. Section~\ref{sec:real} describes how this will be addressed.
 \item \textbf{The filter receives the true movement} between photos, as in both papers. With the wheel or motion sensors of a real robot, the success rate may be lower.
 \item \textbf{Only 37 long walks are available.} One walk corresponds to 2.7 points, so small differences there are not conclusive.
-\item \textbf{The small network does not exist yet.} Its accuracy is the main open question, and its photo size has not been decided.
-\item \textbf{Smaller photos were tested with F3Loc only,} and without retraining.
-\item \textbf{UnLoc has been tested less extensively than F3Loc.} Its corrected fp16 version has not been tested yet. Its scripts also use training mode (Section~\ref{sec:bn}), and evaluation mode has not been tested yet.
+\item \textbf{The small network does not exist yet.} Its accuracy is the main open question, and its photo size has not been decided. Smaller photos were tested with F3Loc only, without retraining.
+\item \textbf{UnLoc has been tested less extensively than F3Loc.} Its corrected fp16 version and evaluation mode (Section~\ref{sec:bn}) have not been tested yet.
 \end{itemize}
 
 \section{Conclusion}
-Camera-only floorplan localization with F3Loc can be compressed by a factor of four without a measurable loss in accuracy, once a test setting is corrected and the sensitive final part of the network is kept in full precision. The accuracy depends on the number of photos the robot can take. On small computers, the method is currently limited by speed. On microcontrollers, it is limited by memory, which F3Loc still exceeds by a factor of about 25 (GAP9) and 48 (ESP32-P4). The next step is a much smaller network, measured on real boards. It will be trained with UnLoc as its teacher, and also without a teacher for comparison.
+Camera-only floorplan localization with F3Loc can be compressed by a factor of four without a measurable loss in accuracy, once a test setting is corrected and the sensitive final part of the network is kept in full precision. The accuracy depends on the number of photos the robot can take. On short walks, a better matching step recovers a considerable part of the loss without training. On small computers, the method is currently limited by speed. On microcontrollers, it is limited by memory, which F3Loc still exceeds by a factor of about 25 (GAP9) and 48 (ESP32-P4). The next steps are to continue with F3Loc and PadLoc on real boards, and to train a much smaller network. It will be trained with UnLoc as its teacher, and also without a teacher for comparison.
 
 \appendices
 \section{Questions from the Project Meetings}

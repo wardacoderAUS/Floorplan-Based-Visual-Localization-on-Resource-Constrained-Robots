@@ -48,7 +48,7 @@ Nothing has been measured on a board yet, so the hardware part is still a plan.
 
 | Paper | What it does | Why it is not the same |
 |---|---|---|
-| MiND-SLAM [26] (Dec 2026) | neural mapping fully on GAP9, 1.9 frames/s | builds a map; needs a depth camera; no floorplan |
+| MiND-SLAM [26] (Dec 2026) | neural mapping and camera tracking fully on GAP9, 1.9 frames/s, 56 mW | builds a map of an unknown room; needs a depth camera; starts from a known position; no floorplan. **Full paper read (30 Dec). Useful for us:** its code and fixed data take 0.64 MB of the GAP9's 1.5 MB, so a network never gets all of it |
 | LEVIO [27], TinyDEVO [28] (2026) | motion tracking on GAP9, 20 and 1.2 frames/s | motion only, no floorplan; inertial sensor or event camera |
 | NanoSLAM [29] | mapping on GAP9 | time-of-flight sensors, no floorplan |
 | ZipDepth [30] (2026) | 6.1 M-parameter depth network taught by Depth Anything V2 Large; 77 frames/s on a Jetson Orin NX (fp16) | depth only, not localization. **Useful for us:** it shows that this teacher can train a small network |
@@ -63,12 +63,12 @@ an unmodified floorplan, and measures what fitting it on small boards costs.** C
 | Zimmerman et al., IROS 2023 [32] | camera localization on a floorplan, on board a robot with a Jetson Xavier AGX and an Intel NUC | detects objects, not walls; the objects must first be added to the map; nothing compressed; much stronger computers |
 | Lopes et al., J. Intell. Robot. Syst. 2024 [33] | depth network + particle filter on a 2D floorplan | uses the free space around the robot. **Abstract read only: its hardware still has to be checked** |
 | Winterhalter et al., IROS 2015 [34] | tablets on a 2D floorplan | depth camera, no network |
-| PadLoc [35] | better matching and filter for F3Loc and UnLoc, no training | laptop; only the matching was timed on a phone, not the network. **Useful for us:** it targets short walks, so we will test it with our F3Loc |
+| PadLoc [35] | better matching and filter for F3Loc and UnLoc, no training | laptop; only the matching was timed on a phone, not the network. **Useful for us:** it raises our corrected F3Loc from 39.9 to 58.6% on 15-photo walks. The paper compresses no network and uses no microcontroller; int8 F3Loc and the 20 cm grid are our tests ([details](baseline/padloc/)) |
 | DIAPASON [36] | 2-, 4- and 8-bit networks on GAP9, including depth | no localization. **Useful for us:** the GAP9 accepts 4-bit weights, so 4 bits is an option there |
 
 No runtime found in the floorplan papers comes from an embedded board: F3Loc RTX 3070 Ti, UnLoc Quadro RTX 6000,
 GALoc RTX 3060, FreeLoc RTX 4090, SemRayLoc and Z-FLoc on a processor. UnLoc tests smaller encoders, but only on
-a desktop GPU. Still to check: the hardware in Lopes et al. (full text needed).
+a desktop GPU. Not checked: the hardware in Lopes et al. (the full text could not be downloaded).
 
 ## Contributions
 
@@ -100,8 +100,8 @@ Planned, inshaAllah:
 5. Board measurements: memory, then latency with p99, p99.9 and max, on the Pi 5 and Jetson.
 6. Small backbones (e.g. MobileNetV3-Small, int8; photo size still to be chosen by training) trained with
    UnLoc as the teacher, without a teacher, and with corrected F3Loc as the teacher, giving an
-   accuracy-against-size curve down to microcontroller budgets. Before training: PadLoc's filter with our
-   F3Loc, and 4-bit weights for the GAP9.
+   accuracy-against-size curve down to microcontroller budgets. Before training: 4-bit weights for
+   the GAP9 (PadLoc's matching with our F3Loc is done).
 7. A small floorplan lookup (fp16, int8, or computed from a vector floorplan) and its accuracy cost.
 8. Memory against compute per board for the whole pipeline, with Shams's timing harness.
 9. Anytime localization with an accuracy-against-deadline curve per board.
@@ -113,7 +113,7 @@ Planned, inshaAllah:
 |---|---|
 | Floorplan localization already runs on GAP9 [12, 13] | Cite both; state the difference (camera-only learned network vs. ToF range sensors and annotated plans) |
 | Camera floorplan localization already runs on a Jetson Xavier AGX [32] | State the difference: objects added to the map vs. wall distances on an unmodified floorplan; no compression; much stronger computer |
-| Lopes et al. [33] may report embedded hardware | Get the full text (AUS library) and check before the next milestone |
+| Lopes et al. [33] may report embedded hardware | The full text could not be downloaded. State openly that only the abstract was read, and try again before submission |
 | The BatchNorm issue may already be reported | F3Loc's GitHub issues searched by hand on 26 Dec 2026: nothing for "batchnorm"; the six issues found for "eval", "reproduce" and "accuracy" (#4, #5, #6, #13, #15, #16) do not mention it. Search again before submission. The effect itself is confirmed with the authors' scripts |
 | The BatchNorm result may depend on library versions | Checked: versions recorded, the mode set and verified both ways, and the released mode still gives 36.6 |
 | Anytime alone is not new | Frame it as a deadline contract with per-board curves |
