@@ -1,7 +1,7 @@
 # Fit check: the two microcontrollers (ESP32-P4 and GAP9)
 
 On the Pi 5 and the Jetson, memory is not a constraint: both models fit in 8 GB (see
-[`../pi5-jetson/README.md`](../pi5-jetson/README.md)). So I went on to the two microcontrollers in
+[`../pi5-jetson/README.md`](../pi5-jetson/README.md)). So we went on to the two microcontrollers in
 the plan, where memory is the constraint. Same order as before: **memory first, then speed**.
 
 **Status: desk estimate (29 Nov 2026), not measured on the boards.**
@@ -50,9 +50,11 @@ can run a layer in slices, which lowers this part.
 | F3Loc (ResNet-50) | 320×240 | 26 MB | 2.8 MB | 29 MB | no | barely, nothing else | no |
 | ResNet-18 to layer3 | 320×240 | 3.1 MB | 2.2 MB | 5.3 MB | no | yes | no |
 | EfficientNet-B0 | 320×240 | 1.0 MB | 2.3 MB | 3.3 MB | no | yes | no (yes with tiling) |
+| MobileNetV2 | 320×240 | 0.7 MB | 2.3 MB | 3.0 MB | no | yes | no (yes with tiling) |
 | MobileNetV3-Large | 320×240 | 1.0 MB | 1.5 MB | 2.5 MB | no | yes | no (yes with tiling) |
 | MobileNetV3-Small | 640×480 | 0.3 MB | 2.2 MB | 2.5 MB | no | yes | no (yes with tiling) |
 | **MobileNetV3-Small** | **320×240** | **0.3 MB** | **0.5 MB** | **0.8 MB** | just over | yes | **yes** |
+| MobileNetV3-Small, half width | 320×240 | 0.15 MB | 0.4 MB | 0.5 MB | yes | yes | yes |
 
 - "yes" means that the network fits **on its own**. The matching step (PadLoc, about 0.55 MB) and the program code
   (0.64 MB in MiND-SLAM) need the same memory. With MobileNetV3-Small that is about 2.0 MB, more than the 1.5 MB.
@@ -82,9 +84,12 @@ Effective int8 speed, scaled from published measurements:
 | F3Loc | 640×480 | 40.9 | ~16 s | ~5 s |
 | F3Loc | 320×240 | 10.2 | ~4 s | ~1.3 s |
 | ResNet-18 to layer3 | 320×240 | 2.25 | ~0.9 s | ~0.3 s |
+| EfficientNet-B0 | 320×240 | 0.43 | ~0.17 s | ~54 ms |
+| MobileNetV2 | 320×240 | 0.37 | ~0.15 s | ~46 ms |
 | MobileNetV3-Large | 320×240 | 0.29 | ~0.12 s | ~36 ms |
 | MobileNetV3-Small | 640×480 | 0.34 | ~0.14 s | ~42 ms |
 | MobileNetV3-Small | 320×240 | 0.08 | ~32 ms | ~10 ms |
+| MobileNetV3-Small, half width | 320×240 | 0.04 | ~16 ms | ~5 ms |
 
 - The full-size rows are hypothetical: those models don't fit in memory. Reading the weights piece by
   piece from flash is not counted here; even then, these times would be the minimum.

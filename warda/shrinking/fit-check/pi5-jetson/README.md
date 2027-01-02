@@ -19,7 +19,7 @@ there is no reason to shrink it there.
 - **Speed:** only F3Loc on the Orin Nano is probably fast enough today. Shrinking is worth it for both models on the Pi 5 and the Jetson Nano, and for UnLoc on the Orin Nano.
 - **int8 does not help on the Jetson Nano:** its GPU has no int8 hardware. fp16 is the smallest useful format there, and it costs F3Loc no accuracy (R@1m 47.7).
 
-Since memory is mostly not the constraint on these boards, I went on to check the other two boards in the plan, the ESP32-P4 and GAP9 microcontrollers, where it is: see [`../microcontrollers/README.md`](../microcontrollers/README.md).
+Since memory is mostly not the constraint on these boards, we went on to check the other two boards in the plan, the ESP32-P4 and GAP9 microcontrollers, where it is: see [`../microcontrollers/README.md`](../microcontrollers/README.md).
 
 ## The models
 

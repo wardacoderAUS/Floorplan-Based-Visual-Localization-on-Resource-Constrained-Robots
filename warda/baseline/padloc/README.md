@@ -76,8 +76,7 @@ The first reason is supported by the authors' test. The others are our explanati
 
 In our next version, UnLoc is only the **teacher**: it helps to train the small network and never runs on the robot.
 On the robot, PadLoc gets its distances from the small network. F3Loc in int8 gives the same kind of output, so it
-is the right stand-in until the small network exists. If a smaller UnLoc is built later for the Pi 5 and Jetson
-Nano, it will be tested with PadLoc then.
+is the right stand-in until the small network exists.
 
 ## What this means for small boards: fewer photos, less computation
 

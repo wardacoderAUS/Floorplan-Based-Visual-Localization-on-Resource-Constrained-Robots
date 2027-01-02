@@ -17,10 +17,10 @@ shams/
     reproducibility/     scripts and procedure to repeat every experiment
     orbslam3/            ORB-SLAM3 with harness checkpoints: patch, build and run scripts
 warda/
-  README.md            start here: the main finding, results so far, and what is in each folder
+  README.md            start here: the contribution, all results so far, the trade-offs and the next steps
   plan.md              where the work stands, main findings, and the next steps
-  Thesis_Roadmap_and_Main_Finding.pdf   three pages: roadmap, main finding, accuracy
-  novelty-check.md     what is new compared with published work
+  Thesis_Roadmap_and_Main_Finding.pdf   three pages from December 2026: roadmap, main finding, accuracy
+  literature-review.md  literature review and novelty check
   baseline/            F3Loc reproduction (done; all 26 paper numbers within 0.1 pt)
     E1_F3Loc_Gibson_Colab.ipynb   full run on Colab, with outputs
     f3loc-e1-logging.patch        our changes to F3Loc's test scripts (per-frame logs, dropped-frame check)
@@ -39,6 +39,8 @@ warda/
     floorplan-and-output/         what images are matched against, and what the output is
     board-files/                  F3Loc test files for the boards (done in Colab)
     int8-fix/                     F3Loc in int8: 27 MB, accuracy kept (done)
+    int8-fast/                    F3Loc in int8, faster file for the Pi 5: accuracy kept (done)
+    photo-size/                   F3Loc with smaller photos: accuracy, memory and time (done on a computer)
     board/                        board kit: memory and latency on the Pi 5 and Jetsons (ready)
     unloc-export/                 UnLoc exported to ONNX fp32/fp16/int8 (int8 almost done, fp16 to test)
 meetings/              action items from meetings with Dr. Hassan, with links to the answers
